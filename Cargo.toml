@@ -8,6 +8,7 @@ members = [
 # Cadence
 cadence-core = { path = "crates/cadence-core" }
 cadence-ui = { path = "crates/cadence-ui" }
+bridge-core = { path = "crates/bridge-core" }
 cadence-storage-android = { path = "crates/cadence-storage-android" }
 shazam-fingerprint = { path = "crates/shazam-fingerprint" }
 
