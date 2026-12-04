@@ -419,10 +419,14 @@ dependencies = [
 name = "cadence-ui"
 version = "0.1.0"
 dependencies = [
+ "bridge-core",
  "cadence-core",
  "chrono",
  "dioxus",
  "dioxus-sdk",
+ "reqwest",
+ "serde",
+ "serde_json",
  "tracing",
 ]
 

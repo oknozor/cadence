@@ -5,8 +5,7 @@ use cadence_core::hooks::init_global_context;
 use cadence_core::player::NotificationControl;
 use cadence_core::{hooks::use_saved_credentials, state::SubSonicLogin};
 use cadence_ui::UI_CSS;
-use cadence_ui::login::Login;
-use cadence_ui::views::Route;
+use cadence_ui::views::{PlayerSession, Route};
 use dioxus::prelude::*;
 
 const FAVICON: Asset = asset!("/assets/favicon.ico");
@@ -34,15 +33,21 @@ fn App() -> Element {
     use_audio_backend(ready, logged_in);
     use_audio_backend_state_update();
 
-    let handle_login = move |(server_url, username, password): (String, String, String)| {
-        info!("Saving credentials");
-        saved_credentials.set(Some(SubSonicLogin {
-            server_url: server_url.clone(),
-            username: username.clone(),
-            password: password.clone(),
-        }));
-        ready.set(true);
-    };
+    let on_login = use_callback(
+        move |(server_url, username, password): (String, String, String)| {
+            info!("Saving credentials");
+            saved_credentials.set(Some(SubSonicLogin {
+                server_url: server_url.clone(),
+                username: username.clone(),
+                password: password.clone(),
+            }));
+            ready.set(true);
+        },
+    );
+    use_context_provider(|| PlayerSession {
+        logged_in,
+        on_login,
+    });
 
     rsx! {
         document::Meta {
@@ -60,10 +65,6 @@ fn App() -> Element {
             content: "width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover",
             name: "viewport",
         }
-        if *logged_in.read() {
-            Router::<Route> {}
-        } else {
-            Login { on_login: handle_login }
-        }
+        Router::<Route> {}
     }
 }
