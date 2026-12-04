@@ -10,3 +10,4 @@ crates/app/dist
 
 Notes.md
 .idea/
+.env
