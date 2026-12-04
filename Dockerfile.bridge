@@ -1,0 +1,24 @@
+FROM rust:1.100.1-trixie AS build
+ENV NO_DOWNLOADS=1 TELEMETRY=false
+RUN test -d "$(rustc --print sysroot)/lib/rustlib/wasm32-unknown-unknown" || rustup target add wasm32-unknown-unknown
+RUN cargo install dioxus-cli --version 0.7.2 --locked
+RUN cargo install wasm-bindgen-cli --version 0.2.106 --locked
+RUN cargo install wasm-opt --version 0.116.1 --locked
+WORKDIR /src
+COPY . .
+RUN for profile in debug release; do for density in hdpi mdpi xhdpi xxhdpi xxxhdpi anydpi-v26; do mkdir -p "target/dx/app/$profile/android/app/app/src/main/res/mipmap-$density"; done; done
+RUN dx build --package app --platform web --release
+RUN cargo build -p bridge-server --release --locked
+RUN mkdir -p /out/data \
+    && cp -r target/dx/app/release/web/public /out/web \
+    && cp target/release/bridge-server /out/bridge-server
+
+FROM gcr.io/distroless/cc-debian13
+WORKDIR /app
+COPY --from=build /out/bridge-server /app/bridge-server
+COPY --from=build /out/web /app/web
+COPY --from=build --chown=1000:1000 /out/data /data
+ENV BRIDGE_WEB_DIR=/app/web BRIDGE_DATA_DIR=/data
+USER 1000:1000
+EXPOSE 8080
+ENTRYPOINT ["/app/bridge-server"]

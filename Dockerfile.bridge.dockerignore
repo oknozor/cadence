@@ -1,0 +1,11 @@
+.git
+target
+**/target
+**/node_modules
+**/.env
+.idea
+.zed
+.superpowers
+graphify-out
+crates/app/dist
+deploy
