@@ -144,3 +144,151 @@
     background-color: $primary-warning-color;
     color: $secondary-warning-color;
 }
+
+.bridge-success {
+    padding: $gap $gap-medium;
+    border-radius: 5px;
+    background-color: $primary-success-color;
+    color: $secondary-success-color;
+}
+
+.bridge-card {
+    align-items: stretch;
+
+    &:focus-visible {
+        outline: 2px solid $focused-border-color;
+    }
+
+    &.bridge-unresolved {
+        border-color: $secondary-warning-color;
+    }
+
+    .bridge-button {
+        align-self: flex-start;
+    }
+}
+
+.bridge-card-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: $gap-medium;
+}
+
+.bridge .bridge-card-toggle {
+    display: flex;
+    flex: 1 1 200px;
+    align-items: center;
+    gap: $gap-medium;
+    min-width: 0;
+    padding: 0;
+    background: none;
+    border: none;
+    color: $secondary-color-1;
+    font-size: 14px;
+    text-align: left;
+    cursor: pointer;
+
+    &:focus-visible {
+        outline: 2px solid $focused-border-color;
+    }
+}
+
+.bridge-card-title {
+    display: flex;
+    flex-direction: column;
+    gap: $gap;
+    min-width: 0;
+}
+
+.bridge-list {
+    display: flex;
+    flex-direction: column;
+    gap: $gap;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.bridge-search,
+.bridge-songs,
+.bridge-releases,
+.bridge-release {
+    display: flex;
+    flex-direction: column;
+    gap: $gap-medium;
+    min-width: 0;
+}
+
+.bridge-songs {
+    padding: $gap-big;
+    border: 1px solid $primary-color-7;
+    border-radius: 5px;
+}
+
+.bridge-releases {
+    margin: 0;
+    padding: 0;
+    border: none;
+}
+
+.bridge-choice {
+    display: flex;
+    align-items: flex-start;
+    gap: $gap-medium;
+    cursor: pointer;
+}
+
+.bridge-note {
+    display: block;
+}
+
+.bridge-field {
+    display: flex;
+    flex-direction: column;
+    gap: $gap;
+    font-size: 13px;
+
+    input,
+    select {
+        max-width: 100%;
+        padding: $gap-medium;
+        background-color: $primary-color-4;
+        border: 1px solid $primary-color-7;
+        border-radius: 5px;
+        color: $secondary-color-1;
+        font-size: 14px;
+
+        &:focus-visible {
+            outline: 2px solid $focused-border-color;
+        }
+    }
+}
+
+.bridge-table {
+    max-width: 100%;
+    overflow-x: auto;
+
+    table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 13px;
+    }
+
+    th,
+    td {
+        padding: $gap $gap-medium;
+        border-bottom: 1px solid $primary-color-7;
+        text-align: left;
+        vertical-align: top;
+    }
+
+    .bridge-highlighted {
+        background-color: $primary-color-5;
+    }
+}
+
+.bridge .bridge-button[aria-pressed="true"] {
+    border-color: $focused-border-color;
+}

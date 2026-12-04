@@ -1,7 +1,12 @@
+mod album_card;
 pub mod api;
 pub mod home;
 pub mod logic;
 pub mod playlists;
+mod review;
+mod search_bar;
+
+pub use review::BridgeReview;
 
 use bridge_core::model::ImportRequest;
 use dioxus::prelude::*;
@@ -98,13 +103,6 @@ fn NotReady(id: String, title: String) -> Element {
             p { "This page is not ready yet. Go back to your imports." }
             Link { to: Route::BridgeHome {}, class: "bridge-button", "Your imports" }
         }
-    }
-}
-
-#[component]
-pub fn BridgeReview(id: String) -> Element {
-    rsx! {
-        NotReady { id, title: "Review" }
     }
 }
 
