@@ -12,10 +12,10 @@ use crate::app::AppState;
 use crate::error::ApiError;
 use crate::identity::User;
 use crate::imports::{import_playlist, iso_time, list_playlists, load, remove_import};
+use crate::routes::body;
 use crate::spotify::{CallbackParams, nonce_of, relay_callback};
 
 const LOGIN_FAILED: &str = "Spotify login failed. Connect Spotify again.";
-const BAD_REQUEST: &str = "That request was not understood. Reload the page and try again.";
 const HOME: &str = "/bridge";
 
 fn login_failed() -> ApiError {
@@ -85,9 +85,9 @@ async fn playlists(
 async fn create(
     user: User,
     State(state): State<AppState>,
-    body: Result<Json<ImportRequest>, JsonRejection>,
+    received: Result<Json<ImportRequest>, JsonRejection>,
 ) -> Result<Json<Import>, ApiError> {
-    let Json(request) = body.map_err(|_| ApiError::new(StatusCode::BAD_REQUEST, BAD_REQUEST))?;
+    let request = body(received)?;
     import_playlist(&state, &user, &request.source, &request.playlist_id)
         .await
         .map(Json)

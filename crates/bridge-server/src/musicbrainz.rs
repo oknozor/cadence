@@ -712,6 +712,10 @@ fn parse_reference(text: &str) -> Option<Reference> {
     }
 }
 
+pub fn is_reference(text: &str) -> bool {
+    parse_reference(text).is_some()
+}
+
 pub async fn find_release_group(
     catalog: &dyn Catalog,
     text: &str,

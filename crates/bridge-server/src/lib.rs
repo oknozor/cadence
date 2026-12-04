@@ -9,6 +9,7 @@ pub mod lidarr;
 pub mod musicbrainz;
 pub mod navidrome;
 pub mod rate_limit;
+pub mod review;
 pub mod routes;
 pub mod settings;
 pub mod spotify;

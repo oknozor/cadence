@@ -572,6 +572,41 @@ async fn import_reads_all_pages_keeps_order_duplicates_isrc() {
 }
 
 #[tokio::test]
+async fn import_stores_the_skipped_count() {
+    let setup = setup().await;
+    let mut episode = track("e1", "Talk", "Host", "Show", 100000);
+    episode["item"]["type"] = json!("episode");
+    setup.spotify.playlist(
+        "pl1",
+        "Mix",
+        vec![
+            vec![track("t1", "Africa", "Toto", "Toto IV", 295000), episode],
+            vec![json!(null)],
+        ],
+    );
+    setup.connect("alice").await;
+
+    let import = setup.imported("pl1", "alice").await;
+
+    assert_eq!(import.skipped_count, 2);
+    let saved = setup.json("/api/bridge/imports/spotify-pl1", "alice").await;
+    assert_eq!(saved["skippedCount"], 2);
+}
+
+#[test]
+fn an_import_without_a_skipped_count_has_none() {
+    let mut saved = serde_json::to_value(support::import("spotify-pl1")).unwrap();
+    let fields = saved.as_object_mut().unwrap();
+    assert!(fields.remove("skippedCount").is_some());
+    assert!(fields.remove("awaitingGroupIds").is_some());
+
+    let import: Import = serde_json::from_value(saved).unwrap();
+
+    assert_eq!(import.skipped_count, 0);
+    assert!(import.awaiting_group_ids.is_empty());
+}
+
+#[tokio::test]
 async fn import_and_match_groups_unmatched_songs_by_album() {
     let (lidarr, lidarr_url) = FakeLidarr::start().await;
     let setup = setup_with(|vars| {
@@ -870,7 +905,7 @@ async fn reads_counts_from_items_and_falls_back_to_tracks() {
 }
 
 #[tokio::test]
-async fn reads_items_in_order_with_duplicates_and_leaves_out_unusable_entries() {
+async fn reads_items_in_order_with_duplicates_and_counts_skipped_entries() {
     let (spotify, url) = FakeSpotify::start().await;
     let entry = |id: &str, key: &str, kind: &str| json!({ "is_local": false, key: { "id": id, "type": kind, "name": id, "artists": [{ "name": "A" }] } });
     let next = format!("{url}v1/playlists/p/items?offset=50");
@@ -891,8 +926,10 @@ async fn reads_items_in_order_with_duplicates_and_leaves_out_unusable_entries() 
         json!({ "items": [entry("b", "item", "track")], "next": null }),
     ));
 
-    let tracks = reader(&url).0.tracks(TOKEN, "p").await.unwrap();
+    let read = reader(&url).0.tracks(TOKEN, "p").await.unwrap();
 
+    assert_eq!(read.skipped_count, 5);
+    let tracks = read.tracks;
     let ids: Vec<&str> = tracks.iter().map(|t| t.id.as_str()).collect();
     assert_eq!(ids, ["b", "a", "b"]);
     assert_eq!(tracks[0].artists, ["A"]);
@@ -914,7 +951,7 @@ async fn falls_back_to_the_tracks_address_on_404() {
 
     let tracks = reader(&url).0.tracks(TOKEN, "p").await.unwrap();
 
-    assert_eq!(tracks.len(), 1);
+    assert_eq!(tracks.tracks.len(), 1);
     let seen = spotify.seen();
     assert_eq!(seen[1].path, "/v1/playlists/p/tracks");
     assert_eq!(seen[1].query, "limit=50&additional_types=track");

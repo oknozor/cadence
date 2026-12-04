@@ -17,8 +17,10 @@ use crate::error::ApiError;
 use crate::error::ClientError;
 use crate::identity::User;
 use crate::imports::Activity;
+use crate::lidarr::{Downloads, LidarrClient};
+use crate::musicbrainz::{Catalog, MUSICBRAINZ_INTERVAL, MUSICBRAINZ_URL, MusicBrainzClient};
 use crate::navidrome::{Library, NavidromeClient};
-use crate::rate_limit::system_clock;
+use crate::rate_limit::{RateLimiter, system_clock};
 use crate::routes;
 use crate::settings::{Settings, SpotifyMode};
 use crate::spotify::{
@@ -32,6 +34,8 @@ pub struct AppState {
     pub settings: Arc<Settings>,
     pub store: Arc<Store>,
     pub library: Arc<dyn Library>,
+    pub catalog: Arc<dyn Catalog>,
+    pub downloads: Arc<dyn Downloads>,
     pub source: Arc<dyn PlaylistSource>,
     pub login: Arc<dyn SpotifyLogin>,
     pub vault: Arc<TokenVault>,
@@ -68,12 +72,20 @@ impl AppState {
         let store = Store::new(settings.data_dir.clone());
         let library =
             NavidromeClient::new(&settings.navidrome_url, &settings.navidrome_user_header)?;
+        let catalog = MusicBrainzClient::new(
+            &Url::parse(MUSICBRAINZ_URL)?,
+            &settings.musicbrainz_contact,
+            Arc::new(RateLimiter::new(MUSICBRAINZ_INTERVAL)),
+        )?;
+        let downloads = LidarrClient::new(&settings.lidarr_url, settings.lidarr_api_key.expose())?;
         let source = SpotifyReader::new(&Url::parse(API_URL)?, system_clock())?;
         let login = spotify_login(&settings)?;
         Ok(Self {
             settings: Arc::new(settings),
             store: Arc::new(store),
             library: Arc::new(library),
+            catalog: Arc::new(catalog),
+            downloads: Arc::new(downloads),
             source: Arc::new(source),
             login,
             vault: Arc::new(TokenVault::new()),

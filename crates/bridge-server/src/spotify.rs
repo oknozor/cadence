@@ -325,6 +325,12 @@ impl TokenVault {
     }
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct PlaylistTracks {
+    pub tracks: Vec<SourceTrack>,
+    pub skipped_count: u32,
+}
+
 pub trait PlaylistSource: Send + Sync {
     fn playlists<'a>(
         &'a self,
@@ -335,7 +341,7 @@ pub trait PlaylistSource: Send + Sync {
         &'a self,
         token: &'a str,
         id: &'a str,
-    ) -> BoxFuture<'a, Result<Vec<SourceTrack>, SourceError>>;
+    ) -> BoxFuture<'a, Result<PlaylistTracks, SourceError>>;
 }
 
 pub struct SpotifyReader {
@@ -511,7 +517,7 @@ impl SpotifyReader {
         Ok(items.iter().filter_map(parse_playlist).collect())
     }
 
-    async fn read_tracks(&self, token: &str, id: &str) -> Result<Vec<SourceTrack>, SourceError> {
+    async fn read_tracks(&self, token: &str, id: &str) -> Result<PlaylistTracks, SourceError> {
         if matches!(id, "" | "." | "..") {
             return Err(SourceError::NotFound(PLAYLIST));
         }
@@ -525,7 +531,12 @@ impl SpotifyReader {
             answer => answer?,
         };
         let entries = self.all_items(token, first, PLAYLIST).await?;
-        Ok(entries.iter().filter_map(parse_track).collect())
+        let tracks: Vec<SourceTrack> = entries.iter().filter_map(parse_track).collect();
+        let skipped_count = u32::try_from(entries.len() - tracks.len()).unwrap_or(u32::MAX);
+        Ok(PlaylistTracks {
+            tracks,
+            skipped_count,
+        })
     }
 }
 
@@ -541,7 +552,7 @@ impl PlaylistSource for SpotifyReader {
         &'a self,
         token: &'a str,
         id: &'a str,
-    ) -> BoxFuture<'a, Result<Vec<SourceTrack>, SourceError>> {
+    ) -> BoxFuture<'a, Result<PlaylistTracks, SourceError>> {
         Box::pin(self.read_tracks(token, id))
     }
 }

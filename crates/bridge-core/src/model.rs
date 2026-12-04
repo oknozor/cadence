@@ -1,8 +1,9 @@
 use serde::{Deserialize, Serialize};
 
 use crate::decisions::match_counts;
-use crate::groups::AlbumGroup;
+use crate::groups::{AlbumGroup, SearchMode};
 use crate::links::PlaylistLink;
+use crate::tracklist::TrackList;
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -196,6 +197,10 @@ pub struct Import {
     pub groups: Vec<AlbumGroup>,
     pub requests: Vec<AlbumRequest>,
     pub link: Option<PlaylistLink>,
+    #[serde(default)]
+    pub skipped_count: u32,
+    #[serde(default)]
+    pub awaiting_group_ids: Vec<String>,
     pub revision: u64,
 }
 
@@ -218,6 +223,18 @@ pub struct ImportSummary {
 }
 
 impl Import {
+    pub fn is_awaiting_library(&self) -> bool {
+        let completed = |id: &String| {
+            self.requests
+                .iter()
+                .any(|r| r.status == AlbumRequestStatus::Completed && &r.musicbrainz_id == id)
+        };
+        self.groups.iter().any(|group| {
+            self.awaiting_group_ids.contains(&group.id)
+                || group.selected.as_ref().is_some_and(completed)
+        })
+    }
+
     pub fn summary(&self) -> ImportSummary {
         let requests = |wanted: fn(AlbumRequestStatus) -> bool| {
             self.requests.iter().filter(|r| wanted(r.status)).count()
@@ -245,4 +262,94 @@ impl Import {
                 .is_some_and(|link| !link.last_synced_song_ids.is_empty()),
         }
     }
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct DecisionRequest {
+    pub position: usize,
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub decision: Option<Decision>,
+    pub expected_revision: u64,
+}
+
+fn auto_search() -> SearchMode {
+    SearchMode::Auto
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchRequest {
+    #[serde(default = "auto_search")]
+    pub mode: SearchMode,
+    pub track_id: Option<String>,
+    pub artist: Option<String>,
+    pub title: Option<String>,
+    pub album: Option<String>,
+    pub mbid: Option<String>,
+    pub expected_revision: u64,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SelectRequest {
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub musicbrainz_id: Option<String>,
+    pub expected_revision: u64,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SkipRequest {
+    pub skipped: bool,
+    pub expected_revision: u64,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct RevisionRequest {
+    pub expected_revision: u64,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct RematchResult {
+    pub added: usize,
+    pub import: Import,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct TrackListReply {
+    #[serde(flatten)]
+    pub list: TrackList,
+    pub revision: u64,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub enum LidarrCheckState {
+    Downloaded,
+    Downloading,
+    Partial,
+    NotDownloaded,
+    Problem,
+    Unknown,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct LidarrCheck {
+    pub group_id: String,
+    pub musicbrainz_id: String,
+    pub state: LidarrCheckState,
+    pub files: Option<u32>,
+    pub total: Option<u32>,
+    pub message: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct LidarrPage {
+    pub url: String,
 }

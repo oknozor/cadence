@@ -97,6 +97,8 @@ pub fn import(id: &str) -> Import {
         groups: Vec::new(),
         requests: Vec::new(),
         link: None,
+        skipped_count: 0,
+        awaiting_group_ids: Vec::new(),
         revision: 0,
     }
 }

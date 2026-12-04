@@ -13,7 +13,7 @@ use crate::app::AppState;
 use crate::error::{ApiError, ClientError};
 use crate::identity::User;
 use crate::navidrome::Library;
-use crate::spotify::SourceError;
+use crate::spotify::{PlaylistTracks, SourceError};
 use crate::store::is_safe_id;
 
 pub const SPOTIFY: &str = "spotify";
@@ -168,7 +168,7 @@ async fn read_source(
     state: &AppState,
     user: &User,
     playlist_id: &str,
-) -> Result<(String, Vec<SourceTrack>), ApiError> {
+) -> Result<(String, PlaylistTracks), ApiError> {
     let token = token(state, user)?;
     let answer = state.source.playlists(&token).await;
     let name = drop_expired(state, user, &token, answer)?
@@ -204,7 +204,11 @@ pub async fn import_playlist(
         .store
         .load_import(&user.uid, &id)?
         .map(|stored| stored.value.snapshot_at);
-    let (name, tracks) = read_source(state, user, playlist_id).await?;
+    let (name, read) = read_source(state, user, playlist_id).await?;
+    let PlaylistTracks {
+        tracks,
+        skipped_count,
+    } = read;
     let mut matches = match_all(state.library.as_ref(), &user.username, &tracks).await?;
 
     let _user = state.store.user_lock(&user.uid).await;
@@ -217,8 +221,16 @@ pub async fn import_playlist(
         return Err(ApiError::new(StatusCode::CONFLICT, CHANGED));
     }
     let revision = existing.as_ref().map(|import| import.revision);
-    let (old_matches, old_groups, requests, link) = existing
-        .map(|old| (old.matches, old.groups, old.requests, old.link))
+    let (old_matches, old_groups, requests, link, awaiting_group_ids) = existing
+        .map(|old| {
+            (
+                old.matches,
+                old.groups,
+                old.requests,
+                old.link,
+                old.awaiting_group_ids,
+            )
+        })
         .unwrap_or_default();
     keep_decisions(&mut matches, &old_matches);
     let groups = build_album_groups(&matches, old_groups);
@@ -233,6 +245,8 @@ pub async fn import_playlist(
         groups,
         requests,
         link,
+        skipped_count,
+        awaiting_group_ids,
         revision: 0,
     };
     import.revision = state
