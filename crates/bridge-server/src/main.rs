@@ -18,7 +18,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
         .map_err(|error| format!("The .env file could not be read: {error}"))?;
     let settings = Settings::from_env(&vars)?;
     let listen = settings.listen;
-    let app = build_app(AppState::new(settings));
+    let app = build_app(AppState::new(settings)?);
     let listener = TcpListener::bind(listen).await?;
     tracing::info!(%listen, "bridge server started");
     serve(listener, app).await?;

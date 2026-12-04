@@ -325,7 +325,9 @@ version = "0.1.0"
 dependencies = [
  "axum",
  "bridge-core",
+ "hex",
  "ipnet",
+ "rand 0.8.5",
  "reqwest",
  "serde",
  "serde_json",

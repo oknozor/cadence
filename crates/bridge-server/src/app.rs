@@ -11,25 +11,74 @@ use tokio::net::TcpListener;
 use tower_http::services::{ServeDir, ServeFile};
 use tower_http::trace::{DefaultOnResponse, TraceLayer};
 use tracing::Level;
+use url::Url;
 
 use crate::error::ApiError;
+use crate::error::ClientError;
 use crate::identity::User;
-use crate::settings::Settings;
+use crate::imports::Activity;
+use crate::navidrome::{Library, NavidromeClient};
+use crate::rate_limit::system_clock;
+use crate::routes;
+use crate::settings::{Settings, SpotifyMode};
+use crate::spotify::{
+    ACCOUNTS_URL, API_URL, LidarrRelayLogin, OwnAppLogin, PlaylistSource, SourceError,
+    SpotifyLogin, SpotifyReader, TokenVault,
+};
 use crate::store::Store;
 
 #[derive(Clone)]
 pub struct AppState {
     pub settings: Arc<Settings>,
     pub store: Arc<Store>,
+    pub library: Arc<dyn Library>,
+    pub source: Arc<dyn PlaylistSource>,
+    pub login: Arc<dyn SpotifyLogin>,
+    pub vault: Arc<TokenVault>,
+    pub activity: Arc<Activity>,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum StartError {
+    #[error(transparent)]
+    Library(#[from] ClientError),
+    #[error(transparent)]
+    Source(#[from] SourceError),
+    #[error("An address built into the server is not valid.")]
+    Address(#[from] url::ParseError),
+}
+
+fn spotify_login(settings: &Settings) -> Result<Arc<dyn SpotifyLogin>, StartError> {
+    Ok(match &settings.spotify {
+        SpotifyMode::Lidarr => Arc::new(LidarrRelayLogin),
+        SpotifyMode::Own {
+            client_id,
+            client_secret,
+        } => Arc::new(OwnAppLogin::new(
+            &settings.public_url,
+            client_id,
+            client_secret.clone(),
+            &Url::parse(ACCOUNTS_URL)?,
+        )?),
+    })
 }
 
 impl AppState {
-    pub fn new(settings: Settings) -> Self {
+    pub fn new(settings: Settings) -> Result<Self, StartError> {
         let store = Store::new(settings.data_dir.clone());
-        Self {
+        let library =
+            NavidromeClient::new(&settings.navidrome_url, &settings.navidrome_user_header)?;
+        let source = SpotifyReader::new(&Url::parse(API_URL)?, system_clock())?;
+        let login = spotify_login(&settings)?;
+        Ok(Self {
             settings: Arc::new(settings),
             store: Arc::new(store),
-        }
+            library: Arc::new(library),
+            source: Arc::new(source),
+            login,
+            vault: Arc::new(TokenVault::new()),
+            activity: Arc::default(),
+        })
     }
 }
 
@@ -60,6 +109,7 @@ pub fn build_app(state: AppState) -> Router {
     Router::new()
         .route("/api/bridge/health", get(health))
         .route("/api/bridge/me", get(me))
+        .merge(routes::router())
         .route("/api", any(not_found))
         .route("/api/", any(not_found))
         .route("/api/{*rest}", any(not_found))

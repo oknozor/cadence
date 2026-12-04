@@ -3,6 +3,7 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use serde_json::json;
 
+use crate::spotify::SourceError;
 use crate::store::StoreError;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -48,6 +49,31 @@ impl From<StoreError> for ApiError {
         if let StoreError::Io(cause) = &error {
             tracing::error!(%cause, "storage failed");
         }
+        Self::new(status, error.to_string())
+    }
+}
+
+impl From<ClientError> for ApiError {
+    fn from(error: ClientError) -> Self {
+        let status = match error {
+            ClientError::NotFound => StatusCode::NOT_FOUND,
+            ClientError::NotApplied(_) | ClientError::Unknown(_) | ClientError::Unauthorized => {
+                StatusCode::BAD_GATEWAY
+            }
+        };
+        Self::new(status, error.to_string())
+    }
+}
+
+impl From<SourceError> for ApiError {
+    fn from(error: SourceError) -> Self {
+        let status = match error {
+            SourceError::Expired => StatusCode::UNAUTHORIZED,
+            SourceError::Refused(_) => StatusCode::FORBIDDEN,
+            SourceError::NotFound(_) => StatusCode::NOT_FOUND,
+            SourceError::RateLimited => StatusCode::TOO_MANY_REQUESTS,
+            SourceError::UnexpectedPage | SourceError::Failed => StatusCode::BAD_GATEWAY,
+        };
         Self::new(status, error.to_string())
     }
 }

@@ -24,6 +24,12 @@ impl Clock for SystemClock {
     }
 }
 
+pub fn system_clock() -> Arc<dyn Clock> {
+    Arc::new(SystemClock {
+        start: Instant::now(),
+    })
+}
+
 pub struct RateLimiter {
     per: Duration,
     next: Mutex<Duration>,
@@ -32,10 +38,7 @@ pub struct RateLimiter {
 
 impl RateLimiter {
     pub fn new(per: Duration) -> Self {
-        let clock = SystemClock {
-            start: Instant::now(),
-        };
-        Self::with_clock(per, Arc::new(clock))
+        Self::with_clock(per, system_clock())
     }
 
     pub fn with_clock(per: Duration, clock: Arc<dyn Clock>) -> Self {

@@ -3,6 +3,7 @@
 pub mod fake_lidarr;
 pub mod fake_musicbrainz;
 pub mod fake_navidrome;
+pub mod fake_spotify;
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
@@ -51,6 +52,13 @@ pub async fn start() -> TestServer {
 }
 
 pub async fn start_with(change: impl FnOnce(&mut HashMap<String, String>)) -> TestServer {
+    start_app(change, |_| {}).await.0
+}
+
+pub async fn start_app(
+    change: impl FnOnce(&mut HashMap<String, String>),
+    adjust: impl FnOnce(&mut AppState),
+) -> (TestServer, AppState) {
     let data = tempfile::tempdir().unwrap();
     let web = tempfile::tempdir().unwrap();
     std::fs::write(web.path().join("index.html"), "<main>cadence</main>").unwrap();
@@ -58,13 +66,15 @@ pub async fn start_with(change: impl FnOnce(&mut HashMap<String, String>)) -> Te
     let mut values = vars(data.path(), web.path());
     change(&mut values);
     let settings = Settings::from_env(&values).unwrap();
-    let app = build_app(AppState::new(settings));
+    let mut state = AppState::new(settings).unwrap();
+    adjust(&mut state);
+    let app = build_app(state.clone());
     let listener = TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], 0)))
         .await
         .unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
     tokio::spawn(async move { serve(listener, app).await.unwrap() });
-    TestServer { url, data, web }
+    (TestServer { url, data, web }, state)
 }
 
 pub fn import(id: &str) -> Import {
