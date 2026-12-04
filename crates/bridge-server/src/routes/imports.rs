@@ -12,6 +12,7 @@ use crate::app::AppState;
 use crate::error::ApiError;
 use crate::identity::User;
 use crate::imports::{import_playlist, iso_time, list_playlists, load, remove_import};
+use crate::requests::recover_interrupted;
 use crate::routes::body;
 use crate::spotify::{CallbackParams, nonce_of, relay_callback};
 
@@ -105,7 +106,11 @@ async fn read(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Json<Import>, ApiError> {
-    load(&state, &user, &id).map(Json)
+    let mut import = load(&state, &user, &id)?;
+    if state.activity.running(&user.uid, &id).is_none() {
+        recover_interrupted(&mut import.requests);
+    }
+    Ok(Json(import))
 }
 
 async fn remove(

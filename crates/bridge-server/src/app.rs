@@ -20,7 +20,7 @@ use crate::imports::Activity;
 use crate::lidarr::{Downloads, LidarrClient};
 use crate::musicbrainz::{Catalog, MUSICBRAINZ_INTERVAL, MUSICBRAINZ_URL, MusicBrainzClient};
 use crate::navidrome::{Library, NavidromeClient};
-use crate::rate_limit::{RateLimiter, system_clock};
+use crate::rate_limit::{Clock, RateLimiter, system_clock};
 use crate::routes;
 use crate::settings::{Settings, SpotifyMode};
 use crate::spotify::{
@@ -40,6 +40,7 @@ pub struct AppState {
     pub login: Arc<dyn SpotifyLogin>,
     pub vault: Arc<TokenVault>,
     pub activity: Arc<Activity>,
+    pub clock: Arc<dyn Clock>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -90,6 +91,7 @@ impl AppState {
             login,
             vault: Arc::new(TokenVault::new()),
             activity: Arc::default(),
+            clock: system_clock(),
         })
     }
 }

@@ -106,6 +106,7 @@ pub struct LidarrData {
     pub discography: HashMap<String, Vec<String>>,
     pub lookups: HashMap<String, LidarrAlbum>,
     pub pending_reads: u32,
+    pub completes_on_queue_read: Option<(u32, i64)>,
     pub writes: Vec<Write>,
     pub calls: Vec<&'static str>,
     failures: HashMap<&'static str, Failure>,
@@ -144,6 +145,7 @@ impl Default for LidarrData {
             ]),
             lookups: HashMap::new(),
             pending_reads: 1,
+            completes_on_queue_read: None,
             writes: Vec::new(),
             calls: Vec::new(),
             failures: HashMap::new(),
@@ -250,6 +252,22 @@ impl LidarrData {
         }
     }
 
+    fn finish_download(&mut self) {
+        let Some((reads, album_id)) = self.completes_on_queue_read else {
+            return;
+        };
+        if reads > 1 {
+            self.completes_on_queue_read = Some((reads - 1, album_id));
+            return;
+        }
+        self.completes_on_queue_read = None;
+        for album in self.albums.iter_mut().filter(|a| a.id == album_id) {
+            if let Some(statistics) = &mut album.statistics {
+                statistics.track_file_count = statistics.total_track_count;
+            }
+        }
+    }
+
     fn read_artist(&mut self, id: i64) -> Option<Value> {
         let artist = self.artists.iter().find(|a| a.id == id)?;
         let seen = value(artist);
@@ -331,7 +349,10 @@ impl LidarrData {
                 self.commands.push(command);
                 Some(answer)
             }
-            "getQueue" => Some(json!({ "records": self.queue, "totalRecords": self.queue.len() })),
+            "getQueue" => {
+                self.finish_download();
+                Some(json!({ "records": self.queue, "totalRecords": self.queue.len() }))
+            }
             "getCommand" => {
                 let id: i64 = argument.parse().ok()?;
                 self.commands.iter().find(|c| c.id == id).map(value)

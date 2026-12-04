@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use axum::http::StatusCode;
 use bridge_core::decisions::keep_decisions;
@@ -41,6 +41,7 @@ fn lock(running: &Running) -> MutexGuard<'_, HashMap<(String, String), Run>> {
 #[derive(Default)]
 pub struct Activity {
     running: Running,
+    errors: Mutex<HashMap<(String, String), String>>,
 }
 
 pub struct RunGuard {
@@ -75,13 +76,41 @@ impl Activity {
             .copied()
     }
 
-    pub fn refuse_while_running(&self, uid: &str, import_id: &str) -> Result<(), ApiError> {
-        let message = match self.running(uid, import_id) {
-            None => return Ok(()),
-            Some(Run::Requests) => REQUESTS_BUSY,
-            Some(Run::Sync) => SYNC_BUSY,
+    pub fn begin(&self, uid: &str, import_id: &str, run: Run) -> Result<RunGuard, ApiError> {
+        self.refuse_while_running(uid, import_id)?;
+        self.start(uid, import_id, run)
+            .ok_or_else(|| ApiError::new(StatusCode::CONFLICT, busy(run)))
+    }
+
+    pub fn set_run_error(&self, uid: &str, import_id: &str, error: Option<String>) {
+        let key = (uid.to_string(), import_id.to_string());
+        let mut errors = self.errors.lock().unwrap_or_else(PoisonError::into_inner);
+        match error {
+            Some(error) => errors.insert(key, error),
+            None => errors.remove(&key),
         };
-        Err(ApiError::new(StatusCode::CONFLICT, message))
+    }
+
+    pub fn run_error(&self, uid: &str, import_id: &str) -> Option<String> {
+        self.errors
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&(uid.to_string(), import_id.to_string()))
+            .cloned()
+    }
+
+    pub fn refuse_while_running(&self, uid: &str, import_id: &str) -> Result<(), ApiError> {
+        match self.running(uid, import_id) {
+            None => Ok(()),
+            Some(run) => Err(ApiError::new(StatusCode::CONFLICT, busy(run))),
+        }
+    }
+}
+
+fn busy(run: Run) -> &'static str {
+    match run {
+        Run::Requests => REQUESTS_BUSY,
+        Run::Sync => SYNC_BUSY,
     }
 }
 
@@ -113,6 +142,38 @@ pub fn iso_time(time: SystemTime) -> String {
         seconds % 60,
         elapsed.subsec_millis()
     )
+}
+
+fn day_number(year: u64, month: u64, day: u64) -> Option<u64> {
+    let year = year.checked_sub(u64::from(month <= 2))?;
+    let era = year / 400;
+    let year_of_era = year % 400;
+    let shifted_month = (month + 9) % 12;
+    let of_year = (153 * shifted_month + 2) / 5 + day.checked_sub(1)?;
+    let of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + of_year;
+    (era * 146_097 + of_era).checked_sub(719_468)
+}
+
+fn number(text: &str, from: usize, length: usize, limit: u64) -> Option<u64> {
+    let part = text.get(from..from + length)?;
+    if !part.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    part.parse().ok().filter(|value| *value <= limit)
+}
+
+pub fn parse_time(text: &str) -> Option<SystemTime> {
+    let rest = text.strip_suffix('Z')?;
+    let days = day_number(
+        number(rest, 0, 4, 9999)?,
+        number(rest, 5, 2, 12).filter(|month| *month > 0)?,
+        number(rest, 8, 2, 31)?,
+    )?;
+    let seconds = days * 86_400
+        + number(rest, 11, 2, 23)? * 3600
+        + number(rest, 14, 2, 59)? * 60
+        + number(rest, 17, 2, 60)?;
+    UNIX_EPOCH.checked_add(Duration::from_secs(seconds))
 }
 
 pub async fn match_all(
@@ -260,5 +321,6 @@ pub async fn remove_import(state: &AppState, user: &User, import_id: &str) -> Re
     state.activity.refuse_while_running(&user.uid, import_id)?;
     load(state, user, import_id)?;
     state.store.remove_import(&user.uid, import_id)?;
+    state.activity.set_run_error(&user.uid, import_id, None);
     Ok(())
 }

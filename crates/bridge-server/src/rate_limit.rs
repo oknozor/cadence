@@ -1,5 +1,5 @@
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use tokio::time::Instant;
 
@@ -8,6 +8,10 @@ use crate::BoxFuture;
 pub trait Clock: Send + Sync {
     fn now(&self) -> Duration;
     fn sleep(&self, duration: Duration) -> BoxFuture<'_, ()>;
+
+    fn time(&self) -> SystemTime {
+        SystemTime::now()
+    }
 }
 
 struct SystemClock {

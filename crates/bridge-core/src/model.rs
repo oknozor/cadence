@@ -1,4 +1,6 @@
-use serde::{Deserialize, Serialize};
+use serde::de::Error;
+use serde::{Deserialize, Deserializer, Serialize};
+use serde_json::Value;
 
 use crate::decisions::match_counts;
 use crate::groups::{AlbumGroup, SearchMode};
@@ -352,4 +354,145 @@ pub struct LidarrCheck {
 #[serde(rename_all = "camelCase")]
 pub struct LidarrPage {
     pub url: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub enum PlanAction {
+    AlreadyDownloaded,
+    AlreadyOnItsWay,
+    SearchExisting,
+    AddArtistAndSearch,
+    Blocked,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct NamedId {
+    pub id: i64,
+    pub name: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub enum ProfileSource {
+    Artist,
+    Selected,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PlannedProfile {
+    pub id: i64,
+    pub name: String,
+    pub source: ProfileSource,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PlannedAlbum {
+    pub musicbrainz_id: String,
+    pub album_name: String,
+    pub artist_name: String,
+    pub artist_mb_id: Option<String>,
+    pub group_ids: Vec<String>,
+    pub action: PlanAction,
+    pub reason: Option<String>,
+    pub already_requested: bool,
+    pub lidarr_artist_id: Option<i64>,
+    pub lidarr_album_id: Option<i64>,
+    pub artist_unmonitored: bool,
+    pub album_monitored_incomplete: bool,
+    pub metadata_profile: Option<PlannedProfile>,
+    pub track_file_count: Option<u32>,
+    pub total_track_count: Option<u32>,
+    pub queue_status: Option<AlbumRequestStatus>,
+    pub queue_message: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PlannedFolder {
+    pub id: i64,
+    pub path: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PlannedArtist {
+    pub artist_mb_id: String,
+    pub artist_name: String,
+    pub root_folder: PlannedFolder,
+    pub quality_profile: NamedId,
+    pub metadata_profile: NamedId,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct UnmonitoredArtist {
+    pub lidarr_artist_id: i64,
+    pub artist_name: String,
+    pub musicbrainz_ids: Vec<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ExistingAlbum {
+    pub musicbrainz_id: String,
+    pub album_name: String,
+    pub artist_name: String,
+    pub lidarr_album_id: i64,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ConfirmSummary {
+    pub plan_id: String,
+    pub albums: Vec<PlannedAlbum>,
+    pub artists_to_add: Vec<PlannedArtist>,
+    pub unmonitored_artists: Vec<UnmonitoredArtist>,
+    pub existing_albums: Vec<ExistingAlbum>,
+    pub warnings: Vec<String>,
+    pub matched_count: usize,
+    pub undecided_count: usize,
+    pub rejected_count: usize,
+    pub skipped_group_count: usize,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Approvals {
+    pub unmonitored_artists: Vec<i64>,
+    pub existing_albums: Vec<String>,
+}
+
+fn approvals_object<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Approvals, D::Error> {
+    let value = Value::deserialize(deserializer)?;
+    if !value.is_object() {
+        return Err(D::Error::custom("approvals must be an object"));
+    }
+    Approvals::deserialize(value).map_err(D::Error::custom)
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ConfirmRequest {
+    pub plan_id: String,
+    #[serde(default, deserialize_with = "approvals_object")]
+    pub approvals: Approvals,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct RetrySearchRequest {
+    pub musicbrainz_id: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct RequestsReply {
+    pub requests: Vec<AlbumRequest>,
+    pub running: bool,
+    pub run_error: Option<String>,
+    pub revision: u64,
 }

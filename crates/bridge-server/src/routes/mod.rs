@@ -7,6 +7,7 @@ use crate::app::AppState;
 use crate::error::ApiError;
 
 pub mod imports;
+pub mod requests;
 pub mod review;
 
 const BAD_REQUEST: &str = "That request was not understood. Reload the page and try again.";
@@ -28,5 +29,7 @@ fn body<T>(received: Result<Json<T>, JsonRejection>) -> Result<T, ApiError> {
 }
 
 pub fn router() -> Router<AppState> {
-    imports::router().merge(review::router())
+    imports::router()
+        .merge(review::router())
+        .merge(requests::router())
 }
