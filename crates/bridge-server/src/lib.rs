@@ -4,6 +4,7 @@ use std::pin::Pin;
 pub mod app;
 pub mod error;
 pub mod identity;
+pub mod lidarr;
 pub mod musicbrainz;
 pub mod navidrome;
 pub mod rate_limit;

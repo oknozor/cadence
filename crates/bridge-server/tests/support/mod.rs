@@ -1,5 +1,6 @@
 #![allow(dead_code)]
 
+pub mod fake_lidarr;
 pub mod fake_musicbrainz;
 pub mod fake_navidrome;
 
