@@ -59,6 +59,7 @@ fn linked(playlist_id: &str, synced: &[&str]) -> PlaylistLink {
         source_playlist_id: "sp-list".into(),
         navidrome_playlist_id: playlist_id.into(),
         last_synced_song_ids: ids(synced),
+        pending: None,
     }
 }
 

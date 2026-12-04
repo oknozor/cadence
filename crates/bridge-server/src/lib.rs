@@ -16,5 +16,6 @@ pub mod settings;
 pub mod spotify;
 pub mod store;
 pub mod summary;
+pub mod sync;
 
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;

@@ -5,7 +5,7 @@ use serde_json::json;
 use sha2::{Digest, Sha256};
 
 use crate::decisions::match_counts;
-use crate::links::{PlaylistLink, same_user};
+use crate::links::{PendingWrite, PlaylistLink, same_user};
 use crate::model::TrackMatch;
 
 const SUFFIX: &str = "Playlist Bridge";
@@ -177,7 +177,12 @@ pub fn build_preview(
     let difference = compare(current_ids, &songs, synced);
     let shrink = current_ids.len().saturating_sub(songs.len());
     let gone = current.is_none() && link.is_some_and(|l| !l.navidrome_playlist_id.is_empty());
-    let unconfirmed = current.is_none() && link.is_some_and(|l| l.navidrome_playlist_id.is_empty());
+    let pending_name = link.and_then(|l| match &l.pending {
+        Some(PendingWrite::Create { name, .. }) => Some(name.as_str()),
+        _ => None,
+    });
+    let unconfirmed = current.is_none()
+        && (pending_name.is_some() || link.is_some_and(|l| l.navidrome_playlist_id.is_empty()));
 
     let required = SyncApprovals {
         shrink: shrink > 0,
@@ -194,8 +199,9 @@ pub fn build_preview(
         );
     }
     if unconfirmed {
+        let earlier = pending_name.unwrap_or(name);
         warnings.push(format!(
-            "An earlier creation of \"{name}\" is not confirmed. Check Navidrome first: creating again may leave two playlists."
+            "An earlier creation of \"{earlier}\" is not confirmed. Check Navidrome first: creating again may leave two playlists."
         ));
     }
     if required.shrink {

@@ -9,6 +9,7 @@ use crate::error::ApiError;
 pub mod imports;
 pub mod requests;
 pub mod review;
+pub mod sync;
 
 const BAD_REQUEST: &str = "That request was not understood. Reload the page and try again.";
 
@@ -32,4 +33,5 @@ pub fn router() -> Router<AppState> {
     imports::router()
         .merge(review::router())
         .merge(requests::router())
+        .merge(sync::router())
 }

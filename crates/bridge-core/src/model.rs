@@ -1,10 +1,11 @@
-use serde::de::Error;
+use serde::de::{DeserializeOwned, Error};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
 use crate::decisions::match_counts;
 use crate::groups::{AlbumGroup, SearchMode};
 use crate::links::PlaylistLink;
+use crate::sync_rules::SyncApprovals;
 use crate::tracklist::TrackList;
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -466,12 +467,14 @@ pub struct Approvals {
     pub existing_albums: Vec<String>,
 }
 
-fn approvals_object<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Approvals, D::Error> {
+fn approvals_object<'de, D: Deserializer<'de>, T: DeserializeOwned>(
+    deserializer: D,
+) -> Result<T, D::Error> {
     let value = Value::deserialize(deserializer)?;
     if !value.is_object() {
         return Err(D::Error::custom("approvals must be an object"));
     }
-    Approvals::deserialize(value).map_err(D::Error::custom)
+    T::deserialize(value).map_err(D::Error::custom)
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -495,4 +498,32 @@ pub struct RequestsReply {
     pub running: bool,
     pub run_error: Option<String>,
     pub revision: u64,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncRequest {
+    pub preview_id: String,
+    #[serde(default, deserialize_with = "approvals_object")]
+    pub approvals: SyncApprovals,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub enum SyncStatus {
+    Synced,
+    Unchanged,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncResult {
+    pub status: SyncStatus,
+    pub playlist_id: String,
+    pub name: String,
+    pub total_tracks: usize,
+    pub matched_tracks: usize,
+    pub dropped: Vec<String>,
+    pub missing: Vec<usize>,
+    pub warnings: Vec<String>,
 }
