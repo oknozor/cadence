@@ -11,6 +11,18 @@ pub struct ApiError {
     pub message: String,
 }
 
+#[derive(Clone, Debug, PartialEq, thiserror::Error)]
+pub enum ClientError {
+    #[error("{0}")]
+    NotApplied(String),
+    #[error("{0}")]
+    Unknown(String),
+    #[error("That was not found. Reload and try again.")]
+    NotFound,
+    #[error("Access was refused. Ask the administrator to check the server settings.")]
+    Unauthorized,
+}
+
 impl ApiError {
     pub fn new(status: StatusCode, message: impl Into<String>) -> Self {
         Self {

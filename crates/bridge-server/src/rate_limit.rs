@@ -1,0 +1,65 @@
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
+
+use tokio::time::Instant;
+
+use crate::BoxFuture;
+
+pub trait Clock: Send + Sync {
+    fn now(&self) -> Duration;
+    fn sleep(&self, duration: Duration) -> BoxFuture<'_, ()>;
+}
+
+struct SystemClock {
+    start: Instant,
+}
+
+impl Clock for SystemClock {
+    fn now(&self) -> Duration {
+        self.start.elapsed()
+    }
+
+    fn sleep(&self, duration: Duration) -> BoxFuture<'_, ()> {
+        Box::pin(tokio::time::sleep(duration))
+    }
+}
+
+pub struct RateLimiter {
+    per: Duration,
+    next: Mutex<Duration>,
+    clock: Arc<dyn Clock>,
+}
+
+impl RateLimiter {
+    pub fn new(per: Duration) -> Self {
+        let clock = SystemClock {
+            start: Instant::now(),
+        };
+        Self::with_clock(per, Arc::new(clock))
+    }
+
+    pub fn with_clock(per: Duration, clock: Arc<dyn Clock>) -> Self {
+        Self {
+            per,
+            next: Mutex::new(Duration::ZERO),
+            clock,
+        }
+    }
+
+    pub async fn acquire(&self) {
+        let delay = {
+            let mut next = self.next.lock().unwrap_or_else(PoisonError::into_inner);
+            let now = self.clock.now();
+            let start = now.max(*next);
+            *next = start.saturating_add(self.per);
+            start.saturating_sub(now)
+        };
+        if !delay.is_zero() {
+            self.pause(delay).await;
+        }
+    }
+
+    pub async fn pause(&self, duration: Duration) {
+        self.clock.sleep(duration).await;
+    }
+}

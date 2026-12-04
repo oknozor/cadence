@@ -1,5 +1,8 @@
 #![allow(dead_code)]
 
+pub mod fake_musicbrainz;
+pub mod fake_navidrome;
+
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::path::Path;
