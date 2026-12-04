@@ -1,12 +1,18 @@
 mod album_card;
 pub mod api;
+mod confirm;
 pub mod home;
 pub mod logic;
 pub mod playlists;
+mod progress;
 mod review;
 mod search_bar;
+mod sync;
 
+pub use confirm::BridgeConfirm;
+pub use progress::BridgeProgress;
 pub use review::BridgeReview;
+pub use sync::BridgeSync;
 
 use bridge_core::model::ImportRequest;
 use dioxus::prelude::*;
@@ -92,37 +98,5 @@ pub(crate) async fn import_and_review(
             error.set(Some(failure.message));
             false
         }
-    }
-}
-
-#[component]
-fn NotReady(id: String, title: String) -> Element {
-    rsx! {
-        section { class: "bridge-panel", "data-import": "{id}",
-            h2 { "{title}" }
-            p { "This page is not ready yet. Go back to your imports." }
-            Link { to: Route::BridgeHome {}, class: "bridge-button", "Your imports" }
-        }
-    }
-}
-
-#[component]
-pub fn BridgeConfirm(id: String) -> Element {
-    rsx! {
-        NotReady { id, title: "Confirm" }
-    }
-}
-
-#[component]
-pub fn BridgeProgress(id: String) -> Element {
-    rsx! {
-        NotReady { id, title: "Progress" }
-    }
-}
-
-#[component]
-pub fn BridgeSync(id: String) -> Element {
-    rsx! {
-        NotReady { id, title: "Sync" }
     }
 }

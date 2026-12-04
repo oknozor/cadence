@@ -1,20 +1,29 @@
+use std::collections::HashSet;
 use std::future::Future;
 
 use bridge_core::candidates::AlbumCandidate;
 use bridge_core::groups::{AlbumGroup, SearchMode};
 use bridge_core::model::{
-    Confidence, ConfirmSummary, Decision, ImportSummary, LibrarySong, LidarrCheck,
-    LidarrCheckState, PlanAction, PlannedAlbum, ProfileSource, SearchRequest, SourceTrack,
-    SpotifyStatus, TrackMatch,
+    AlbumRequest, AlbumRequestStatus, AlbumRequestStep, Approvals, Confidence, ConfirmSummary,
+    Decision, ImportSummary, LibrarySong, LidarrCheck, LidarrCheckState, PlanAction, PlannedAlbum,
+    ProfileSource, SearchRequest, SourceTrack, SpotifyStatus, SyncRequest, SyncStatus, TrackMatch,
 };
+use bridge_core::sync_rules::{SyncApprovals, SyncMode, SyncPreview, approvals_missing};
 use bridge_core::tracklist::{Edition, ListedTrack, SongState};
 use chrono::{DateTime, TimeZone};
+use serde::de::DeserializeOwned;
 
+use crate::bridge::api::ApiError;
 use crate::views::Route;
 
 const SPOTIFY: &str = "spotify";
 const VARIOUS_ARTISTS: &str = "Various Artists";
 const MAX_FAILURES_IN_A_ROW: usize = 2;
+const CONFLICT: u16 = 409;
+pub const POLL_INTERVAL_MS: u32 = 5000;
+pub const CONFIRM_NOTICE: &str = "Searching can start downloads in Lidarr.";
+pub const SYNC_RESCAN_NOTICE: &str =
+    "A sync may be needed again after Navidrome has scanned new files.";
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Working {
@@ -614,6 +623,483 @@ pub fn profile_may_help(summary: &ConfirmSummary) -> bool {
     })
 }
 
+fn open_albums(summary: &ConfirmSummary) -> impl Iterator<Item = &PlannedAlbum> {
+    summary
+        .albums
+        .iter()
+        .filter(|album| !album.already_requested)
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ApprovalTicks {
+    pub artist_ids: HashSet<i64>,
+    pub album_ids: HashSet<String>,
+}
+
+pub fn is_approved(album: &PlannedAlbum, ticks: &ApprovalTicks) -> bool {
+    let artist = !album.artist_unmonitored
+        || album
+            .lidarr_artist_id
+            .is_some_and(|id| ticks.artist_ids.contains(&id));
+    let existing =
+        !album.album_monitored_incomplete || ticks.album_ids.contains(&album.musicbrainz_id);
+    artist && existing
+}
+
+pub fn will_search(album: &PlannedAlbum, ticks: &ApprovalTicks) -> bool {
+    !album.already_requested
+        && matches!(
+            album.action,
+            PlanAction::SearchExisting | PlanAction::AddArtistAndSearch
+        )
+        && is_approved(album, ticks)
+}
+
+pub fn search_count(summary: &ConfirmSummary, ticks: &ApprovalTicks) -> usize {
+    summary
+        .albums
+        .iter()
+        .filter(|album| will_search(album, ticks))
+        .count()
+}
+
+pub fn has_blocked_album(summary: &ConfirmSummary) -> bool {
+    !blocked_albums(summary).is_empty()
+}
+
+pub fn nothing_to_request(summary: &ConfirmSummary) -> bool {
+    open_albums(summary).next().is_none()
+}
+
+pub fn can_confirm(summary: Option<&ConfirmSummary>, busy: bool) -> bool {
+    summary
+        .is_some_and(|summary| !busy && !has_blocked_album(summary) && !nothing_to_request(summary))
+}
+
+pub fn confirm_label(count: usize) -> String {
+    format!("Confirm and search {}", counted(count, "album", "albums"))
+}
+
+pub fn skip_blocked_label(count: usize) -> String {
+    if count == 1 {
+        "Skip 1 blocked album".to_string()
+    } else {
+        format!("Skip all {count} blocked albums")
+    }
+}
+
+pub fn blocked_text(count: usize) -> String {
+    format!(
+        "You cannot confirm yet: {} blocked.",
+        counted(count, "album is", "albums are")
+    )
+}
+
+pub fn summary_counts_text(summary: &ConfirmSummary) -> String {
+    format!(
+        "{} matched, {} undecided, {} rejected, {}.",
+        summary.matched_count,
+        summary.undecided_count,
+        summary.rejected_count,
+        counted(
+            summary.skipped_group_count,
+            "skipped album",
+            "skipped albums"
+        )
+    )
+}
+
+pub fn build_approvals(summary: &ConfirmSummary, ticks: &ApprovalTicks) -> Approvals {
+    Approvals {
+        unmonitored_artists: summary
+            .unmonitored_artists
+            .iter()
+            .map(|artist| artist.lidarr_artist_id)
+            .filter(|id| ticks.artist_ids.contains(id))
+            .collect(),
+        existing_albums: summary
+            .existing_albums
+            .iter()
+            .map(|album| album.musicbrainz_id.clone())
+            .filter(|id| ticks.album_ids.contains(id))
+            .collect(),
+    }
+}
+
+pub fn artist_approval_text(artist: &str) -> String {
+    format!(
+        "{artist} is not monitored in Lidarr, and stays unmonitored. Tick to search for the chosen album anyway. Without this tick, the chosen albums of this artist are not requested."
+    )
+}
+
+pub fn album_approval_text(album: &str, artist: &str) -> String {
+    format!(
+        "Search for \"{album}\" by {artist}. Lidarr already wants this album and may already be looking for it. Without this tick, this album is not requested."
+    )
+}
+
+pub fn plan_action_label(action: PlanAction) -> &'static str {
+    match action {
+        PlanAction::AlreadyDownloaded => "Already downloaded in Lidarr. Nothing is searched.",
+        PlanAction::AlreadyOnItsWay => "Already on its way in Lidarr. Nothing is searched again.",
+        PlanAction::SearchExisting => "Lidarr searches for this album.",
+        PlanAction::AddArtistAndSearch => {
+            "The artist is added to Lidarr, then Lidarr searches for this album."
+        }
+        PlanAction::Blocked => "Blocked. Resolve the reason or skip this album.",
+    }
+}
+
+fn conflict_body<T: DeserializeOwned>(error: &ApiError, key: &str) -> Option<T> {
+    if error.status != CONFLICT {
+        return None;
+    }
+    let value = error.body.as_ref()?.get(key)?;
+    T::deserialize(value).ok()
+}
+
+pub fn conflict_summary(error: &ApiError) -> Option<ConfirmSummary> {
+    conflict_body(error, "summary")
+}
+
+pub fn conflict_preview(error: &ApiError) -> Option<SyncPreview> {
+    conflict_body(error, "preview")
+}
+
+fn is_unfinished(request: &AlbumRequest) -> bool {
+    let terminal =
+        request.status == AlbumRequestStatus::Completed || request.status.needs_the_user();
+    request.step != AlbumRequestStep::Done || !terminal
+}
+
+pub fn needs_polling(requests: &[AlbumRequest], running: bool) -> bool {
+    running || requests.iter().any(is_unfinished)
+}
+
+pub fn keep_polling_after_error(requests: &[AlbumRequest], running: bool) -> bool {
+    needs_polling(requests, running)
+}
+
+pub fn can_refresh_by_hand(requests: &[AlbumRequest], running: bool) -> bool {
+    !needs_polling(requests, running)
+}
+
+pub fn can_resume(requests: &[AlbumRequest], running: bool) -> bool {
+    !running
+        && requests.iter().any(|request| {
+            !matches!(
+                request.step,
+                AlbumRequestStep::Done | AlbumRequestStep::Searching
+            )
+        })
+}
+
+pub fn can_retry_search(request: &AlbumRequest) -> bool {
+    request.step == AlbumRequestStep::Done
+        && matches!(
+            request.status,
+            AlbumRequestStatus::NotFound
+                | AlbumRequestStatus::Failed
+                | AlbumRequestStatus::SearchUnknown
+        )
+}
+
+pub fn retry_warning(request: &AlbumRequest) -> Option<String> {
+    (request.status == AlbumRequestStatus::SearchUnknown).then(|| {
+        format!(
+            "It is unknown whether Lidarr already started a search for \"{}\". Retrying can start a second search. Retry anyway?",
+            request.album_name
+        )
+    })
+}
+
+pub fn needs_approval_link(request: &AlbumRequest) -> bool {
+    request.status == AlbumRequestStatus::NeedsApproval
+}
+
+pub fn request_status_label(status: AlbumRequestStatus) -> &'static str {
+    match status {
+        AlbumRequestStatus::Pending => "Waiting to start",
+        AlbumRequestStatus::AddingArtist => "Adding the artist to Lidarr",
+        AlbumRequestStatus::WaitingForLidarr => "Waiting for Lidarr",
+        AlbumRequestStatus::Searching => "Lidarr is searching",
+        AlbumRequestStatus::SearchUnknown => "Unknown whether the search started",
+        AlbumRequestStatus::Downloading => "Downloading",
+        AlbumRequestStatus::Importing => "Importing the files",
+        AlbumRequestStatus::NeedsAttention => "Needs attention in Lidarr",
+        AlbumRequestStatus::Completed => "Complete",
+        AlbumRequestStatus::NotFound => "Not found by the search",
+        AlbumRequestStatus::Failed => "Failed",
+        AlbumRequestStatus::NeedsApproval => "Needs your approval",
+    }
+}
+
+pub fn request_step_label(step: AlbumRequestStep) -> &'static str {
+    match step {
+        AlbumRequestStep::Queued => "Queued",
+        AlbumRequestStep::AddingArtist => "Adding the artist",
+        AlbumRequestStep::WaitingForArtist => "Waiting for the artist",
+        AlbumRequestStep::Monitoring => "Turning on monitoring",
+        AlbumRequestStep::ReadyToSearch => "Ready to search",
+        AlbumRequestStep::Searching => "Searching",
+        AlbumRequestStep::Done => "Done",
+    }
+}
+
+pub fn file_count_label(files: Option<u32>, total: Option<u32>) -> Option<String> {
+    Some(format!("{} of {} files exist", files?, total?))
+}
+
+pub fn request_check<'a>(
+    request: &AlbumRequest,
+    checks: &'a [LidarrCheck],
+) -> Option<&'a LidarrCheck> {
+    checks
+        .iter()
+        .find(|check| check.musicbrainz_id == request.musicbrainz_id)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum PollStep {
+    Run,
+    Wait,
+    Stop,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Poller {
+    wanted: bool,
+    busy: bool,
+    again_asked: bool,
+    waiting: bool,
+}
+
+impl Poller {
+    fn begin(&mut self) {
+        self.busy = true;
+        self.waiting = false;
+        self.again_asked = false;
+    }
+
+    pub fn start(&mut self) -> bool {
+        self.wanted = true;
+        if self.busy {
+            self.again_asked = true;
+            return false;
+        }
+        if self.waiting {
+            return false;
+        }
+        self.begin();
+        true
+    }
+
+    pub fn finished(&mut self, again: bool) -> PollStep {
+        self.busy = false;
+        if self.wanted && self.again_asked {
+            self.begin();
+            return PollStep::Run;
+        }
+        if self.wanted && again {
+            self.waiting = true;
+            return PollStep::Wait;
+        }
+        self.wanted = false;
+        PollStep::Stop
+    }
+
+    pub fn timer_fired(&mut self) -> bool {
+        if !self.waiting {
+            return false;
+        }
+        self.begin();
+        true
+    }
+
+    pub fn stop(&mut self) {
+        self.wanted = false;
+        self.again_asked = false;
+        self.waiting = false;
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum SyncApproval {
+    Recreate,
+    CreateAnyway,
+    Shrink,
+    RemoveManual,
+}
+
+impl SyncApproval {
+    pub const ALL: [Self; 4] = [
+        Self::Recreate,
+        Self::CreateAnyway,
+        Self::Shrink,
+        Self::RemoveManual,
+    ];
+}
+
+pub fn is_ticked(approvals: &SyncApprovals, approval: SyncApproval) -> bool {
+    match approval {
+        SyncApproval::Recreate => approvals.recreate,
+        SyncApproval::CreateAnyway => approvals.create_anyway,
+        SyncApproval::Shrink => approvals.shrink,
+        SyncApproval::RemoveManual => approvals.remove_manual,
+    }
+}
+
+pub fn set_approval(approvals: &mut SyncApprovals, approval: SyncApproval, on: bool) {
+    let field = match approval {
+        SyncApproval::Recreate => &mut approvals.recreate,
+        SyncApproval::CreateAnyway => &mut approvals.create_anyway,
+        SyncApproval::Shrink => &mut approvals.shrink,
+        SyncApproval::RemoveManual => &mut approvals.remove_manual,
+    };
+    *field = on;
+}
+
+pub fn required_approvals(preview: &SyncPreview) -> Vec<SyncApproval> {
+    SyncApproval::ALL
+        .into_iter()
+        .filter(|approval| is_ticked(&preview.required, *approval))
+        .collect()
+}
+
+pub fn missing_approvals(preview: &SyncPreview, ticked: &SyncApprovals) -> Vec<SyncApproval> {
+    required_approvals(preview)
+        .into_iter()
+        .filter(|approval| !is_ticked(ticked, *approval))
+        .collect()
+}
+
+pub fn can_start_sync(preview: Option<&SyncPreview>, ticked: &SyncApprovals, busy: bool) -> bool {
+    preview.is_some_and(|preview| {
+        !busy && preview.blocked.is_none() && !approvals_missing(&preview.required, ticked)
+    })
+}
+
+pub fn sync_request(preview: &SyncPreview, ticked: &SyncApprovals) -> SyncRequest {
+    let mut approvals = SyncApprovals::default();
+    for approval in required_approvals(preview) {
+        set_approval(&mut approvals, approval, is_ticked(ticked, approval));
+    }
+    SyncRequest {
+        preview_id: preview.preview_id.clone(),
+        approvals,
+    }
+}
+
+pub fn sync_approval_label(approval: SyncApproval) -> &'static str {
+    match approval {
+        SyncApproval::Recreate => {
+            "Create a new playlist, because the playlist made earlier no longer exists in Navidrome"
+        }
+        SyncApproval::Shrink => "Allow the playlist to become shorter",
+        SyncApproval::RemoveManual => "Allow songs that were added outside this app to be removed",
+        SyncApproval::CreateAnyway => {
+            "Create the playlist even though an earlier creation is not confirmed"
+        }
+    }
+}
+
+pub fn sync_mode_label(mode: SyncMode) -> &'static str {
+    match mode {
+        SyncMode::Create => "A new playlist will be created in Navidrome.",
+        SyncMode::Update => "The existing playlist in Navidrome will be updated.",
+    }
+}
+
+pub fn preview_counts_line(preview: &SyncPreview) -> String {
+    let order = if preview.order_changes {
+        ", and the order changes"
+    } else {
+        ""
+    };
+    format!(
+        "{} to add, {} to remove, {} kept{order}.",
+        preview.add.len(),
+        preview.remove.len(),
+        preview.keep.len()
+    )
+}
+
+pub fn shrink_count(preview: &SyncPreview) -> usize {
+    preview.remove.len().saturating_sub(preview.add.len())
+}
+
+pub fn sync_result_title(status: SyncStatus) -> &'static str {
+    match status {
+        SyncStatus::Synced => "Playlist synced",
+        SyncStatus::Unchanged => "Playlist already up to date",
+    }
+}
+
+pub fn sync_failure_text(message: &str, updated: bool) -> String {
+    if updated {
+        format!("{message} The preview was updated. Review it and sync again.")
+    } else {
+        format!("{message} Preview again before you sync.")
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct SongLine {
+    pub id: String,
+    pub text: String,
+}
+
+fn song_text(id: &str, matches: &[TrackMatch]) -> String {
+    matches
+        .iter()
+        .flat_map(|found| found.library.iter().chain(&found.closest))
+        .find(|song| song.id == id)
+        .map_or_else(
+            || format!("A song that is not in this import (Navidrome ID {id})"),
+            |song| format!("{} - {}", song.title, song.artist),
+        )
+}
+
+pub fn song_lines(ids: &[String], matches: &[TrackMatch]) -> Vec<SongLine> {
+    let mut counted_ids: Vec<(&String, usize)> = Vec::new();
+    for id in ids {
+        match counted_ids.iter_mut().find(|(known, _)| *known == id) {
+            Some((_, count)) => *count += 1,
+            None => counted_ids.push((id, 1)),
+        }
+    }
+    counted_ids
+        .into_iter()
+        .map(|(id, count)| {
+            let text = song_text(id, matches);
+            SongLine {
+                id: id.clone(),
+                text: if count > 1 {
+                    format!("{text} (x{count})")
+                } else {
+                    text
+                },
+            }
+        })
+        .collect()
+}
+
+pub fn track_lines(positions: &[usize], matches: &[TrackMatch]) -> Vec<(usize, String)> {
+    positions
+        .iter()
+        .map(|&position| {
+            let text = matches
+                .iter()
+                .find(|found| found.position == position)
+                .map_or_else(
+                    || format!("Track {}", position + 1),
+                    |found| track_title(&found.track),
+                );
+            (position, text)
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use std::cell::Cell;
@@ -623,7 +1109,7 @@ mod tests {
 
     use bridge_core::decisions::match_counts;
     use bridge_core::groups::LastSearch;
-    use bridge_core::model::PlannedProfile;
+    use bridge_core::model::{ExistingAlbum, PlannedProfile, UnmonitoredArtist};
     use chrono::FixedOffset;
     use serde_json::json;
 
@@ -1317,5 +1803,586 @@ mod tests {
         };
         assert!(profile_may_help(&blocked(ProfileSource::Selected)));
         assert!(!profile_may_help(&blocked(ProfileSource::Artist)));
+    }
+
+    fn named(mbid: &str, action: PlanAction) -> PlannedAlbum {
+        PlannedAlbum {
+            musicbrainz_id: mbid.to_string(),
+            ..planned(action, &["album-1"], false)
+        }
+    }
+
+    fn ticks(artists: &[i64], albums: &[&str]) -> ApprovalTicks {
+        ApprovalTicks {
+            artist_ids: artists.iter().copied().collect(),
+            album_ids: albums.iter().map(|id| id.to_string()).collect(),
+        }
+    }
+
+    fn one_album() -> ConfirmSummary {
+        plan(vec![planned(
+            PlanAction::AddArtistAndSearch,
+            &["album-1"],
+            false,
+        )])
+    }
+
+    #[test]
+    fn requires_an_artist_tick_for_an_unmonitored_artist() {
+        let mut album = planned(PlanAction::SearchExisting, &["album-1"], false);
+        album.artist_unmonitored = true;
+        album.lidarr_artist_id = Some(7);
+        assert!(!is_approved(&album, &ticks(&[], &[])));
+        assert!(is_approved(&album, &ticks(&[7], &[])));
+        assert!(!is_approved(&album, &ticks(&[8], &[])));
+    }
+
+    #[test]
+    fn requires_an_album_tick_for_an_existing_incomplete_album() {
+        let mut album = planned(PlanAction::SearchExisting, &["album-1"], false);
+        album.album_monitored_incomplete = true;
+        assert!(!is_approved(&album, &ticks(&[], &[])));
+        assert!(is_approved(&album, &ticks(&[], &["mb-1"])));
+    }
+
+    #[test]
+    fn counts_only_albums_that_will_really_be_searched() {
+        let mut unmonitored = named("b", PlanAction::SearchExisting);
+        unmonitored.artist_unmonitored = true;
+        unmonitored.lidarr_artist_id = Some(3);
+        let mut requested = named("d", PlanAction::SearchExisting);
+        requested.already_requested = true;
+        let summary = plan(vec![
+            named("a", PlanAction::AddArtistAndSearch),
+            unmonitored,
+            named("c", PlanAction::AlreadyDownloaded),
+            requested,
+            named("e", PlanAction::Blocked),
+            named("f", PlanAction::AlreadyOnItsWay),
+        ]);
+        assert!(will_search(&summary.albums[0], &ticks(&[], &[])));
+        assert_eq!(search_count(&summary, &ticks(&[], &[])), 1);
+        assert_eq!(search_count(&summary, &ticks(&[3], &[])), 2);
+    }
+
+    #[test]
+    fn sends_only_the_ticks_that_exist_in_the_summary() {
+        let mut summary = plan(Vec::new());
+        summary.unmonitored_artists = vec![UnmonitoredArtist {
+            lidarr_artist_id: 3,
+            artist_name: "A".to_string(),
+            musicbrainz_ids: strings(&["b"]),
+        }];
+        summary.existing_albums = vec![ExistingAlbum {
+            musicbrainz_id: "b".to_string(),
+            album_name: "B".to_string(),
+            artist_name: "A".to_string(),
+            lidarr_album_id: 5,
+        }];
+        assert_eq!(
+            build_approvals(&summary, &ticks(&[3, 9], &["b", "zz"])),
+            Approvals {
+                unmonitored_artists: vec![3],
+                existing_albums: strings(&["b"]),
+            }
+        );
+        assert_eq!(
+            build_approvals(&summary, &ApprovalTicks::default()),
+            Approvals::default()
+        );
+    }
+
+    #[test]
+    fn writes_plain_approval_texts_that_say_what_an_unticked_box_means() {
+        assert!(artist_approval_text("Pink Floyd").contains("Without this tick"));
+        assert!(
+            album_approval_text("The Wall", "Pink Floyd").contains("this album is not requested")
+        );
+    }
+
+    #[test]
+    fn says_that_an_unmonitored_artist_stays_unmonitored() {
+        assert_eq!(
+            artist_approval_text("Pink Floyd"),
+            "Pink Floyd is not monitored in Lidarr, and stays unmonitored. Tick to search for the chosen album anyway. Without this tick, the chosen albums of this artist are not requested."
+        );
+    }
+
+    #[test]
+    fn says_that_lidarr_already_wants_an_existing_album() {
+        let text = album_approval_text("The Wall", "Pink Floyd");
+        assert!(text.contains("Lidarr already wants this album and may already be looking for it"));
+        assert!(text.contains("Without this tick, this album is not requested"));
+    }
+
+    #[test]
+    fn disables_confirm_when_an_open_album_is_blocked() {
+        let summary = plan(vec![planned(PlanAction::Blocked, &["album-1"], false)]);
+        assert!(has_blocked_album(&summary));
+        assert!(!can_confirm(Some(&summary), false));
+    }
+
+    #[test]
+    fn ignores_a_blocked_album_that_is_already_requested() {
+        let summary = plan(vec![
+            planned(PlanAction::Blocked, &["album-1"], true),
+            named("x", PlanAction::AddArtistAndSearch),
+        ]);
+        assert!(!has_blocked_album(&summary));
+        assert!(can_confirm(Some(&summary), false));
+    }
+
+    #[test]
+    fn disables_confirm_while_busy_without_a_summary_or_with_nothing_to_request() {
+        assert!(can_confirm(Some(&one_album()), false));
+        assert!(!can_confirm(Some(&one_album()), true));
+        assert!(!can_confirm(None, false));
+        let requested = plan(vec![planned(
+            PlanAction::AddArtistAndSearch,
+            &["album-1"],
+            true,
+        )]);
+        assert!(!can_confirm(Some(&requested), false));
+        assert!(nothing_to_request(&plan(Vec::new())));
+    }
+
+    #[test]
+    fn says_how_many_albums_will_be_searched() {
+        assert_eq!(confirm_label(1), "Confirm and search 1 album");
+        assert_eq!(confirm_label(3), "Confirm and search 3 albums");
+        assert_eq!(skip_blocked_label(1), "Skip 1 blocked album");
+        assert_eq!(skip_blocked_label(2), "Skip all 2 blocked albums");
+        assert_eq!(
+            blocked_text(1),
+            "You cannot confirm yet: 1 album is blocked."
+        );
+        assert_eq!(
+            blocked_text(2),
+            "You cannot confirm yet: 2 albums are blocked."
+        );
+    }
+
+    #[test]
+    fn counts_the_songs_of_a_summary() {
+        let mut summary = plan(Vec::new());
+        summary.matched_count = 4;
+        summary.undecided_count = 1;
+        summary.rejected_count = 2;
+        summary.skipped_group_count = 1;
+        assert_eq!(
+            summary_counts_text(&summary),
+            "4 matched, 1 undecided, 2 rejected, 1 skipped album."
+        );
+    }
+
+    fn conflict(status: u16, body: serde_json::Value) -> ApiError {
+        error_from(status, &body.to_string())
+    }
+
+    #[test]
+    fn reads_a_new_summary_from_a_409_response() {
+        let summary = one_album();
+        let error = conflict(
+            409,
+            json!({ "error": "The plan changed.", "summary": summary }),
+        );
+        assert_eq!(conflict_summary(&error), Some(summary));
+        assert_eq!(error.message, "The plan changed.");
+    }
+
+    #[test]
+    fn ignores_a_summary_on_other_statuses_or_malformed_bodies() {
+        let other = conflict(400, json!({ "summary": one_album() }));
+        assert_eq!(conflict_summary(&other), None);
+        assert_eq!(
+            conflict_summary(&conflict(409, json!({ "error": "busy" }))),
+            None
+        );
+        let malformed = conflict(409, json!({ "summary": { "planId": 1 } }));
+        assert_eq!(conflict_summary(&malformed), None);
+        assert_eq!(conflict_summary(&error_from(409, "plain")), None);
+    }
+
+    fn sync_preview() -> SyncPreview {
+        SyncPreview {
+            preview_id: "preview-1".to_string(),
+            mode: SyncMode::Create,
+            name: "Road Trip".to_string(),
+            add: Vec::new(),
+            remove: Vec::new(),
+            keep: Vec::new(),
+            order_changes: false,
+            missing: Vec::new(),
+            undecided: Vec::new(),
+            manual: Vec::new(),
+            warnings: Vec::new(),
+            blocked: None,
+            required: SyncApprovals::default(),
+        }
+    }
+
+    #[test]
+    fn reads_a_new_preview_from_a_409_response() {
+        let preview = sync_preview();
+        let error = conflict(409, json!({ "error": "Changed.", "preview": preview }));
+        assert_eq!(conflict_preview(&error), Some(preview));
+        assert_eq!(
+            conflict_preview(&conflict(409, json!({ "preview": null }))),
+            None
+        );
+        let other = conflict(502, json!({ "preview": sync_preview() }));
+        assert_eq!(conflict_preview(&other), None);
+    }
+
+    fn request(status: AlbumRequestStatus, step: AlbumRequestStep) -> AlbumRequest {
+        AlbumRequest {
+            musicbrainz_id: "mb-1".to_string(),
+            album_name: "Album".to_string(),
+            artist_name: "Artist".to_string(),
+            artist_mb_id: "artist-mb-1".to_string(),
+            status,
+            step,
+            add_artist: None,
+            approved_artist_id: None,
+            approved_existing: false,
+            artist_added: false,
+            monitor_started: false,
+            lidarr_artist_id: None,
+            lidarr_album_id: None,
+            search_command_id: None,
+            search_completed_at: None,
+            seen_in_queue: false,
+            track_file_count: None,
+            total_track_count: None,
+            message: None,
+            read_error: None,
+        }
+    }
+
+    fn done(status: AlbumRequestStatus) -> AlbumRequest {
+        request(status, AlbumRequestStep::Done)
+    }
+
+    #[test]
+    fn keeps_polling_while_a_request_is_unfinished_or_a_run_is_active() {
+        assert!(!needs_polling(
+            &[done(AlbumRequestStatus::Completed)],
+            false
+        ));
+        assert!(needs_polling(
+            &[done(AlbumRequestStatus::Downloading)],
+            false
+        ));
+        let monitoring = request(AlbumRequestStatus::Completed, AlbumRequestStep::Monitoring);
+        assert!(needs_polling(&[monitoring], false));
+        assert!(needs_polling(&[], true));
+        assert!(!needs_polling(&[], false));
+    }
+
+    #[test]
+    fn keeps_polling_after_a_failed_poll_while_work_was_left() {
+        assert!(keep_polling_after_error(
+            &[done(AlbumRequestStatus::Downloading)],
+            false
+        ));
+        assert!(keep_polling_after_error(&[], true));
+        assert!(!keep_polling_after_error(
+            &[done(AlbumRequestStatus::Completed)],
+            false
+        ));
+        assert!(!keep_polling_after_error(&[], false));
+    }
+
+    #[test]
+    fn offers_a_manual_refresh_only_when_polling_is_off() {
+        assert!(can_refresh_by_hand(&[], false));
+        assert!(can_refresh_by_hand(
+            &[done(AlbumRequestStatus::Completed)],
+            false
+        ));
+        assert!(!can_refresh_by_hand(
+            &[done(AlbumRequestStatus::Downloading)],
+            false
+        ));
+        assert!(!can_refresh_by_hand(&[], true));
+    }
+
+    #[test]
+    fn stops_polling_for_states_that_need_a_person() {
+        for status in [
+            AlbumRequestStatus::NeedsApproval,
+            AlbumRequestStatus::SearchUnknown,
+            AlbumRequestStatus::NotFound,
+            AlbumRequestStatus::Failed,
+            AlbumRequestStatus::NeedsAttention,
+        ] {
+            assert!(!needs_polling(&[done(status)], false));
+        }
+    }
+
+    #[test]
+    fn offers_resume_only_when_a_request_is_not_done_and_nothing_runs() {
+        let queued = [request(
+            AlbumRequestStatus::Pending,
+            AlbumRequestStep::Queued,
+        )];
+        assert!(can_resume(&queued, false));
+        assert!(!can_resume(&queued, true));
+        assert!(!can_resume(&[done(AlbumRequestStatus::Pending)], false));
+        let searching = request(AlbumRequestStatus::Pending, AlbumRequestStep::Searching);
+        assert!(!can_resume(&[searching], false));
+    }
+
+    #[test]
+    fn offers_a_retry_only_for_finished_requests_without_a_result() {
+        assert!(can_retry_search(&done(AlbumRequestStatus::NotFound)));
+        assert!(can_retry_search(&done(AlbumRequestStatus::Failed)));
+        assert!(can_retry_search(&done(AlbumRequestStatus::SearchUnknown)));
+        assert!(!can_retry_search(&done(AlbumRequestStatus::Completed)));
+        assert!(!can_retry_search(&request(
+            AlbumRequestStatus::Failed,
+            AlbumRequestStep::Monitoring
+        )));
+    }
+
+    #[test]
+    fn asks_first_only_when_the_search_is_unknown() {
+        let mut unknown = done(AlbumRequestStatus::SearchUnknown);
+        unknown.album_name = "The Wall".to_string();
+        assert!(retry_warning(&unknown).is_some_and(|text| text.contains("\"The Wall\"")));
+        assert_eq!(retry_warning(&done(AlbumRequestStatus::Failed)), None);
+    }
+
+    #[test]
+    fn links_an_album_that_needs_approval_to_confirm() {
+        assert!(needs_approval_link(&done(
+            AlbumRequestStatus::NeedsApproval
+        )));
+        assert!(!needs_approval_link(&done(AlbumRequestStatus::Pending)));
+    }
+
+    #[test]
+    fn writes_statuses_steps_and_actions_in_plain_words() {
+        assert_eq!(
+            request_status_label(AlbumRequestStatus::SearchUnknown),
+            "Unknown whether the search started"
+        );
+        assert_eq!(
+            request_status_label(AlbumRequestStatus::NeedsApproval),
+            "Needs your approval"
+        );
+        assert_eq!(
+            request_step_label(AlbumRequestStep::ReadyToSearch),
+            "Ready to search"
+        );
+        assert!(plan_action_label(PlanAction::Blocked).contains("Blocked"));
+        assert!(plan_action_label(PlanAction::AlreadyDownloaded).contains("Already downloaded"));
+        assert!(plan_action_label(PlanAction::AlreadyOnItsWay).contains("Already on its way"));
+    }
+
+    #[test]
+    fn counts_existing_files_only_when_both_numbers_are_known() {
+        assert_eq!(
+            file_count_label(Some(3), Some(10)),
+            Some("3 of 10 files exist".to_string())
+        );
+        assert_eq!(file_count_label(Some(3), None), None);
+    }
+
+    #[test]
+    fn finds_the_lidarr_check_of_a_request() {
+        let check = LidarrCheck {
+            group_id: "album-1".to_string(),
+            musicbrainz_id: "mb-1".to_string(),
+            state: LidarrCheckState::Downloading,
+            files: None,
+            total: None,
+            message: None,
+        };
+        let checks = [check.clone()];
+        let asked = done(AlbumRequestStatus::Downloading);
+        assert_eq!(request_check(&asked, &checks), Some(&check));
+        let mut other = asked;
+        other.musicbrainz_id = "mb-2".to_string();
+        assert_eq!(request_check(&other, &checks), None);
+    }
+
+    #[test]
+    fn polls_at_once_then_again_after_the_interval_while_asked() {
+        assert_eq!(POLL_INTERVAL_MS, 5000);
+        let mut poller = Poller::default();
+        assert!(poller.start());
+        assert_eq!(poller.finished(true), PollStep::Wait);
+        assert!(poller.timer_fired());
+        assert_eq!(poller.finished(true), PollStep::Wait);
+        assert!(poller.timer_fired());
+        assert_eq!(poller.finished(false), PollStep::Stop);
+        assert!(!poller.timer_fired());
+    }
+
+    #[test]
+    fn never_runs_two_polls_at_once() {
+        let mut poller = Poller::default();
+        assert!(poller.start());
+        assert!(!poller.start());
+        assert!(!poller.start());
+        assert!(!poller.timer_fired());
+        assert_eq!(poller.finished(true), PollStep::Run);
+        assert!(!poller.start());
+        assert_eq!(poller.finished(true), PollStep::Run);
+        assert_eq!(poller.finished(true), PollStep::Wait);
+        assert!(!poller.start());
+    }
+
+    #[test]
+    fn stops_when_nothing_is_left_to_poll_and_starts_again_on_request() {
+        let mut poller = Poller::default();
+        assert!(poller.start());
+        assert_eq!(poller.finished(false), PollStep::Stop);
+        assert!(poller.start());
+    }
+
+    #[test]
+    fn stops_on_leaving_the_page_and_drops_a_poll_in_flight() {
+        let mut poller = Poller::default();
+        assert!(poller.start());
+        poller.stop();
+        assert_eq!(poller.finished(true), PollStep::Stop);
+        assert!(!poller.timer_fired());
+    }
+
+    fn approvals(wanted: &[SyncApproval]) -> SyncApprovals {
+        let mut given = SyncApprovals::default();
+        for approval in wanted {
+            set_approval(&mut given, *approval, true);
+        }
+        given
+    }
+
+    #[test]
+    fn needs_every_required_approval_ticked() {
+        let mut preview = sync_preview();
+        preview.required = approvals(&[SyncApproval::Shrink, SyncApproval::RemoveManual]);
+        let one = approvals(&[SyncApproval::Shrink]);
+        assert_eq!(
+            missing_approvals(&preview, &one),
+            vec![SyncApproval::RemoveManual]
+        );
+        assert!(!can_start_sync(Some(&preview), &one, false));
+        let both = approvals(&[SyncApproval::Shrink, SyncApproval::RemoveManual]);
+        assert!(can_start_sync(Some(&preview), &both, false));
+    }
+
+    #[test]
+    fn keeps_sync_disabled_while_blocked_busy_or_without_a_preview() {
+        let none = SyncApprovals::default();
+        let mut blocked = sync_preview();
+        blocked.blocked = Some("read-only".to_string());
+        assert!(!can_start_sync(Some(&blocked), &none, false));
+        assert!(!can_start_sync(Some(&sync_preview()), &none, true));
+        assert!(!can_start_sync(None, &none, false));
+        assert!(can_start_sync(Some(&sync_preview()), &none, false));
+    }
+
+    #[test]
+    fn sends_only_the_ticked_required_approvals() {
+        let mut preview = sync_preview();
+        preview.preview_id = "p-9".to_string();
+        preview.required = approvals(&[SyncApproval::Recreate, SyncApproval::Shrink]);
+        let ticked = approvals(&[SyncApproval::Recreate, SyncApproval::CreateAnyway]);
+        assert_eq!(
+            sync_request(&preview, &ticked),
+            SyncRequest {
+                preview_id: "p-9".to_string(),
+                approvals: approvals(&[SyncApproval::Recreate]),
+            }
+        );
+        assert_eq!(
+            sync_request(&preview, &SyncApprovals::default()).approvals,
+            SyncApprovals::default()
+        );
+    }
+
+    #[test]
+    fn titles_a_result_by_its_status() {
+        assert_eq!(sync_result_title(SyncStatus::Synced), "Playlist synced");
+        assert_eq!(
+            sync_result_title(SyncStatus::Unchanged),
+            "Playlist already up to date"
+        );
+    }
+
+    #[test]
+    fn writes_every_approval_and_release_kind_in_plain_words() {
+        for approval in SyncApproval::ALL {
+            assert!(sync_approval_label(approval).len() > 10);
+        }
+        let mut release = candidate("mb-1");
+        release.secondary_types = strings(&["Live"]);
+        assert!(candidate_text(&group("a"), &release).contains("Album + Live"));
+        release.primary_type = None;
+        release.year = None;
+        let text = candidate_text(&group("a"), &release);
+        assert!(text.contains("Unknown type"));
+        assert!(text.contains("Year unknown"));
+    }
+
+    #[test]
+    fn counts_the_changes_of_a_preview() {
+        let mut preview = sync_preview();
+        preview.add = strings(&["a"]);
+        preview.remove = strings(&["b", "c", "d"]);
+        preview.keep = strings(&["e", "f"]);
+        assert_eq!(
+            preview_counts_line(&preview),
+            "1 to add, 3 to remove, 2 kept."
+        );
+        preview.order_changes = true;
+        assert_eq!(
+            preview_counts_line(&preview),
+            "1 to add, 3 to remove, 2 kept, and the order changes."
+        );
+        assert_eq!(shrink_count(&preview), 2);
+        assert_eq!(shrink_count(&sync_preview()), 0);
+        assert_eq!(
+            sync_mode_label(SyncMode::Create),
+            "A new playlist will be created in Navidrome."
+        );
+    }
+
+    #[test]
+    fn names_the_songs_of_a_preview_and_counts_repeats() {
+        let mut known = track_match(0, "st-1");
+        known.library = Some(library_song());
+        let matches = [known, track_match(1, "st-2")];
+        assert_eq!(
+            song_lines(&strings(&["s-1", "gone", "s-1"]), &matches),
+            vec![
+                SongLine {
+                    id: "s-1".to_string(),
+                    text: "Song - Artist (x2)".to_string()
+                },
+                SongLine {
+                    id: "gone".to_string(),
+                    text: "A song that is not in this import (Navidrome ID gone)".to_string()
+                },
+            ]
+        );
+        assert_eq!(
+            track_lines(&[1, 7], &matches),
+            vec![(1, "Song - Artist".to_string()), (7, "Track 8".to_string())]
+        );
+    }
+
+    #[test]
+    fn says_what_to_do_after_a_failed_sync() {
+        assert_eq!(
+            sync_failure_text("Changed.", true),
+            "Changed. The preview was updated. Review it and sync again."
+        );
+        assert_eq!(
+            sync_failure_text("Failed.", false),
+            "Failed. Preview again before you sync."
+        );
     }
 }
