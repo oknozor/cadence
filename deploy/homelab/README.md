@@ -6,14 +6,15 @@ Path `media/cadence-bridge` in `hashicorp-vault`:
 
 | Key | Value |
 |---|---|
-| `LIDARR_ROOT_FOLDER` | Lidarr root folder path for new albums |
-| `LIDARR_QUALITY_PROFILE` | Name of the Lidarr quality profile |
-| `LIDARR_METADATA_PROFILE` | Name of the Lidarr metadata profile |
 | `MUSICBRAINZ_CONTACT` | Email or URL sent to MusicBrainz in the User-Agent |
 
-Only to use hoohoot's own Spotify app instead of Lidarr's: `SPOTIFY_LOGIN` (`own`), `SPOTIFY_CLIENT_ID`, `SPOTIFY_CLIENT_SECRET`.
-
 `LIDARR_API_KEY` is not created here: it is read from `downloads/lidarr`, field `LIDARR__AUTH__APIKEY`.
+
+Only to use hoohoot's own Spotify app instead of Lidarr's: set `SPOTIFY_LOGIN: own` in `app/helmrelease.yaml`, create `SPOTIFY_CLIENT_ID` and `SPOTIFY_CLIENT_SECRET` in the same Vault path and add one entry for each in `app/externalsecret.yaml`.
+
+## Settings
+
+The Lidarr root folder and profile names are plain values in `app/helmrelease.yaml`: `LIDARR_ROOT_FOLDER`, `LIDARR_QUALITY_PROFILE` and `LIDARR_METADATA_PROFILE`. They must match Lidarr exactly.
 
 ## Install
 
