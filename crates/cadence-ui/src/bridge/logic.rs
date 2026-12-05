@@ -440,6 +440,14 @@ pub fn search_form(group: &AlbumGroup, track_id: Option<&str>) -> SearchForm {
     }
 }
 
+pub fn chosen_song(group: &AlbumGroup, choice: &str) -> Option<String> {
+    group
+        .tracks
+        .iter()
+        .any(|found| found.track.id == choice)
+        .then(|| choice.to_string())
+}
+
 pub fn can_search_form(mode: SearchMode, form: &SearchForm) -> bool {
     let text = if mode == SearchMode::Song {
         &form.title
@@ -1611,6 +1619,15 @@ mod tests {
         assert_eq!(by_album.album, Some("Album".to_string()));
         assert_eq!(by_album.track_id, None);
         assert_eq!(by_album.title, None);
+    }
+
+    #[test]
+    fn searches_all_songs_once_the_chosen_song_left_the_album() {
+        let mut album = group("a");
+        assert_eq!(chosen_song(&album, "st-2"), Some("st-2".to_string()));
+        assert_eq!(chosen_song(&album, ""), None);
+        album.tracks.pop();
+        assert_eq!(chosen_song(&album, "st-2"), None);
     }
 
     #[test]

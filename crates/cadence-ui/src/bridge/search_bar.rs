@@ -2,7 +2,9 @@ use bridge_core::groups::{AlbumGroup, SearchMode};
 use dioxus::prelude::*;
 
 use crate::bridge::Waiting;
-use crate::bridge::logic::{SearchForm, can_search_form, edited_search, plain_search, search_form};
+use crate::bridge::logic::{
+    SearchForm, can_search_form, chosen_song, edited_search, plain_search, search_form,
+};
 use crate::bridge::review::{Action, Review, Work};
 
 #[component]
@@ -24,11 +26,11 @@ pub(crate) fn SearchBar(
         .map(|(_, url)| url);
     let chosen = group.selected.is_some();
     let by_song = {
-        let id = group.id.clone();
+        let group = group.clone();
         move |_| {
             let mut request = plain_search(SearchMode::Song, revision);
-            request.track_id = Some(song_choice()).filter(|track| !track.is_empty());
-            act.call(Action::Search(id.clone(), request));
+            request.track_id = chosen_song(&group, &song_choice());
+            act.call(Action::Search(group.id.clone(), request));
         }
     };
     let by_album = Action::Search(group.id.clone(), plain_search(SearchMode::Album, revision));
