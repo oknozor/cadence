@@ -1,3 +1,4 @@
+use crate::bridge::{BridgeHome, BridgeReview};
 use crate::navigation::navbar::Navbar;
 use album::AlbumView;
 use artist::ArtistView;
@@ -44,6 +45,12 @@ pub enum Route {
 
     #[route("/settings")]
     SettingsView { },
+
+    #[route("/bridge")]
+    BridgeHome { },
+
+    #[route("/bridge/review/:id")]
+    BridgeReview { id: String },
 
     #[cfg(target_os = "android")]
     #[route("/shazam")]

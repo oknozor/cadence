@@ -1,0 +1,140 @@
+@import "../../../assets/mixins.scss";
+@import "../../../assets/theme.scss";
+
+.bridge-view {
+  @include column;
+  @include max-h-100pct;
+  @include flex-fill;
+  @include gutters-x($page-gutter-x);
+  gap: $gap-medium;
+}
+
+.bridge-header {
+  padding: $gap-big 0 $gap-medium 40px;
+}
+
+.bridge-content,
+.bridge-section,
+.bridge-panel,
+.bridge-list,
+.bridge-releases,
+.bridge-release,
+.bridge-field {
+  @include column;
+  gap: $gap-medium;
+  min-width: 0;
+}
+
+.bridge-content {
+  gap: $gap-huge;
+  padding-bottom: $gap-huge;
+  overflow-wrap: anywhere;
+}
+
+.bridge-panel {
+  padding: $gap-big;
+  background: $primary-color-4;
+  border: 1px solid $primary-color-5;
+  border-radius: 8px;
+}
+
+.bridge-list {
+  padding: 0;
+  list-style: none;
+}
+
+.bridge-releases {
+  padding: 0;
+  border: none;
+}
+
+.bridge-row,
+.bridge-actions,
+.bridge-choice {
+  @include row;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: $gap-medium;
+}
+
+.bridge-row {
+  flex-direction: row;
+
+  .item-info {
+    flex: 1 1 150px;
+    min-width: 0;
+  }
+}
+
+.bridge-choice {
+  flex-wrap: nowrap;
+  align-items: flex-start;
+}
+
+.bridge-view .bridge-button {
+  align-self: flex-start;
+  padding: $gap-medium $gap-big;
+  background: $primary-color-5;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  color: $secondary-color-2;
+  font-size: 0.875rem;
+  text-decoration: none;
+
+  &:disabled {
+    color: $secondary-color-6;
+    cursor: default;
+  }
+
+  &[aria-pressed="true"],
+  &:focus-visible {
+    border-color: $focused-border-color;
+  }
+}
+
+.bridge-muted {
+  @include text-secondary(13px);
+}
+
+.bridge-note {
+  display: block;
+}
+
+.bridge-error,
+.bridge-warning,
+.bridge-success {
+  padding: $gap-medium;
+  border-radius: 5px;
+}
+
+.bridge-error {
+  @include column;
+  gap: $gap-medium;
+  background: $primary-error-color;
+  color: $contrast-error-color;
+  list-style: none;
+}
+
+.bridge-warning {
+  background: $primary-warning-color;
+  color: $secondary-warning-color;
+}
+
+.bridge-success {
+  background: $primary-success-color;
+  color: $secondary-success-color;
+}
+
+.bridge-field {
+  @include text-secondary(13px);
+
+  input,
+  select {
+    max-width: 100%;
+    padding: $gap-medium;
+    background: $primary-color-3;
+    border: 1px solid $primary-color-7;
+    border-radius: 4px;
+    color: $secondary-color;
+  }
+}

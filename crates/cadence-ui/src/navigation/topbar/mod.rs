@@ -1,5 +1,6 @@
 use crate::components::{CloseIcon, ExpandableButton, GearIcon, MenuButton};
 use crate::views::Route;
+use cadence_core::hooks::use_bridge_settings;
 use dioxus::prelude::*;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -19,6 +20,8 @@ pub struct TopBarProps {
 #[component]
 pub fn TopBar(props: TopBarProps) -> Element {
     let nav = navigator();
+    let bridge = use_bridge_settings();
+    let bridge_active = use_signal(|| false);
     let mut active_filter = props.active_filter;
 
     let mut all_active = use_signal(|| active_filter() == TopBarFilter::All);
@@ -93,6 +96,15 @@ pub fn TopBar(props: TopBarProps) -> Element {
                         active_filter.set(TopBarFilter::Radio);
                     },
                     "Radio"
+                }
+                if bridge().is_configured() {
+                    MenuButton {
+                        active: bridge_active,
+                        onclick: move |_| {
+                            nav.push(Route::BridgeHome {});
+                        },
+                        "Bridge"
+                    }
                 }
             }
         }
