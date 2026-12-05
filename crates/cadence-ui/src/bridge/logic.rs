@@ -343,6 +343,23 @@ pub fn can_search_form(mode: SearchMode, form: &SearchForm) -> bool {
     !needed.trim().is_empty()
 }
 
+pub fn can_search_reference(text: &str) -> bool {
+    !text.trim().is_empty()
+}
+
+pub fn reference_search(text: &str) -> SearchRequest {
+    SearchRequest {
+        mode: SearchMode::Mbid,
+        mbid: Some(text.trim().to_string()),
+        ..SearchRequest::default()
+    }
+}
+
+pub fn lidarr_link<'a>(group: &AlbumGroup, link: Option<&'a (String, String)>) -> Option<&'a str> {
+    link.filter(|(release, _)| group.selected_candidate_id.as_ref() == Some(release))
+        .map(|(_, url)| url.as_str())
+}
+
 pub fn plain_search(mode: SearchMode, track_id: &str) -> SearchRequest {
     SearchRequest {
         mode,
@@ -359,6 +376,7 @@ pub fn edited_search(mode: SearchMode, form: &SearchForm) -> SearchRequest {
         artist: Some(form.artist.trim().to_string()),
         title: song.then(|| form.title.trim().to_string()),
         album: (!song).then(|| form.album.trim().to_string()),
+        mbid: None,
     }
 }
 
@@ -371,7 +389,7 @@ fn found_nothing(group: &AlbumGroup) -> bool {
 
 pub fn search_outcome(group: &AlbumGroup) -> Option<&'static str> {
     let text = if group.candidates.is_empty() {
-        "No release found. Try the other search, or edit it."
+        "No release found. Try another search, or edit it."
     } else {
         "The last search found nothing new. The earlier results are still listed."
     };
@@ -688,6 +706,34 @@ mod tests {
     }
 
     #[test]
+    fn searches_by_a_trimmed_musicbrainz_reference() {
+        let request = reference_search("  https://musicbrainz.org/release/x  ");
+        assert_eq!(request.mode, SearchMode::Mbid);
+        assert_eq!(
+            request.mbid.as_deref(),
+            Some("https://musicbrainz.org/release/x")
+        );
+        assert_eq!(request.artist, None);
+        assert!(!can_search_reference("  "));
+        assert!(can_search_reference("x"));
+    }
+
+    #[test]
+    fn shows_a_lidarr_link_for_the_chosen_release_only() {
+        let link = (
+            "a".to_string(),
+            "https://lidarr.example/album/a".to_string(),
+        );
+        assert_eq!(
+            lidarr_link(&with_candidates(Some("a")), Some(&link)),
+            Some("https://lidarr.example/album/a")
+        );
+        assert_eq!(lidarr_link(&with_candidates(Some("b")), Some(&link)), None);
+        assert_eq!(lidarr_link(&with_candidates(None), Some(&link)), None);
+        assert_eq!(lidarr_link(&with_candidates(Some("a")), None), None);
+    }
+
+    #[test]
     fn searches_all_only_open_groups_not_searched_yet() {
         let searched = AlbumGroup {
             last_search: Some(LastSearch {
@@ -702,7 +748,7 @@ mod tests {
         };
         assert_eq!(
             search_outcome(&searched),
-            Some("No release found. Try the other search, or edit it.")
+            Some("No release found. Try another search, or edit it.")
         );
         let groups = [group("a"), skipped, with_candidates(None), searched];
         assert_eq!(search_targets(&groups), vec!["a".to_string()]);

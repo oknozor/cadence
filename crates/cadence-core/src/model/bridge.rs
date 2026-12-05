@@ -118,6 +118,13 @@ pub enum SearchMode {
     Auto,
     Song,
     Album,
+    Artist,
+    Mbid,
+}
+
+#[derive(Deserialize, Clone, Debug, PartialEq)]
+pub struct LidarrPage {
+    pub url: String,
 }
 
 #[derive(Serialize, Clone, Debug, Default, PartialEq)]
@@ -132,6 +139,8 @@ pub struct SearchRequest {
     pub title: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub album: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mbid: Option<String>,
 }
 
 #[derive(Deserialize, Clone, Debug, PartialEq)]
@@ -713,6 +722,28 @@ mod tests {
             "droppedSongs": [], "warnings": []}))
         .unwrap();
         assert_eq!(result.status, SyncStatus::Unchanged);
+    }
+
+    #[test]
+    fn writes_and_reads_the_searches_by_artist_and_id() {
+        let search = |mode, mbid: Option<&str>| {
+            to_value(SearchRequest {
+                mode,
+                mbid: mbid.map(str::to_string),
+                ..Default::default()
+            })
+            .unwrap()
+        };
+        assert_eq!(search(SearchMode::Artist, None), json!({"mode": "artist"}));
+        assert_eq!(
+            search(SearchMode::Mbid, Some("abc")),
+            json!({"mode": "mbid", "mbid": "abc"})
+        );
+        let last: LastSearch = from_value(json!({"mode": "mbid", "found": 1})).unwrap();
+        assert_eq!(last.mode, SearchMode::Mbid);
+        let page: LidarrPage =
+            from_value(json!({"url": "https://lidarr.example/album/r1"})).unwrap();
+        assert_eq!(page.url, "https://lidarr.example/album/r1");
     }
 
     #[test]
