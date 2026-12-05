@@ -1,5 +1,9 @@
 use crate::components::{BackButton, VerticalScroller};
-use cadence_core::hooks::{use_lidarr_settings, use_saved_credentials, use_ticketmaster_settings};
+use cadence_core::hooks::{
+    use_bridge_settings, use_lidarr_settings, use_saved_credentials, use_ticketmaster_settings,
+};
+use cadence_core::services::bridge_client::BridgeClient;
+use cadence_core::state::BridgeSettings;
 use dioxus::prelude::*;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -99,9 +103,75 @@ pub fn SettingsView() -> Element {
                         }
                     }
 
+                    BridgeSection {}
+
                     SettingsSection { title: "About",
                         SettingsItem { label: "Version", value: VERSION }
                     }
+                }
+            }
+        }
+    }
+}
+
+#[component]
+fn BridgeSection() -> Element {
+    let mut saved = use_bridge_settings();
+
+    let url = use_signal(|| saved().url.clone());
+    let token = use_signal(|| saved().token.clone());
+    let mut checking = use_signal(|| false);
+    let mut outcome = use_signal(|| None::<String>);
+
+    let entered = move || BridgeSettings {
+        url: url().trim().to_string(),
+        token: token().trim().to_string(),
+    };
+
+    let save = move |_| saved.set(entered());
+
+    let check = move |_| {
+        let settings = entered();
+        checking.set(true);
+        outcome.set(None);
+        spawn(async move {
+            let answer = match BridgeClient::new(&settings) {
+                Ok(client) => client.status().await,
+                Err(error) => Err(error),
+            };
+            outcome.set(Some(match answer {
+                Ok(status) => format!("Connected as {}", status.username),
+                Err(error) => error.message,
+            }));
+            checking.set(false);
+        });
+    };
+
+    rsx! {
+        SettingsSection { title: "Playlist Bridge",
+            SettingsInput {
+                label: "URL",
+                value: url,
+                placeholder: "https://bridge.example.com",
+            }
+            SettingsInput {
+                label: "Token",
+                value: token,
+                placeholder: "Token created in the web app",
+                secret: true,
+            }
+            if checking() {
+                div { class: "settings-item settings-hint", "Checking..." }
+            } else if let Some(message) = outcome() {
+                div { class: "settings-item settings-hint", "{message}" }
+            }
+            div { class: "settings-item",
+                button { class: "settings-save-button", onclick: save, "Save" }
+                button {
+                    class: "settings-save-button",
+                    disabled: checking(),
+                    onclick: check,
+                    "Check connection"
                 }
             }
         }
@@ -129,13 +199,19 @@ fn SettingsItem(label: String, value: String) -> Element {
 }
 
 #[component]
-fn SettingsInput(label: String, mut value: Signal<String>, placeholder: String) -> Element {
+fn SettingsInput(
+    label: String,
+    mut value: Signal<String>,
+    placeholder: String,
+    #[props(default)] secret: bool,
+) -> Element {
     rsx! {
         div { class: "settings-item settings-item--input",
             span { class: "settings-item-label", "{label}" }
             input {
                 class: "settings-item-input",
-                r#type: "text",
+                r#type: if secret { "password" } else { "text" },
+                autocomplete: if secret { "new-password" },
                 value: "{value}",
                 placeholder: "{placeholder}",
                 oninput: move |e| {
