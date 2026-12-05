@@ -1,5 +1,6 @@
 //! Login component for Subsonic authentication
 
+use crate::views::Route;
 use dioxus::prelude::*;
 
 #[component]
@@ -56,6 +57,10 @@ pub fn Login(on_login: EventHandler<(String, String, String)>) -> Element {
                     }
 
                     button { class: "submit-button", r#type: "submit", "Connect" }
+                }
+
+                if cfg!(target_arch = "wasm32") {
+                    Link { to: Route::BridgeHome {}, class: "login-bridge-link", "Playlist Bridge" }
                 }
             }
         }

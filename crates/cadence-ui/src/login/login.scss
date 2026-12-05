@@ -45,4 +45,19 @@
             cursor: pointer;
         }
     }
+
+    .login-bridge-link {
+        align-self: center;
+        padding: $gap-medium;
+        color: $secondary-color-5;
+        font-size: 14px;
+
+        &:hover {
+            color: $secondary-color-1;
+        }
+
+        &:focus-visible {
+            outline: 2px solid $focused-border-color;
+        }
+    }
 }

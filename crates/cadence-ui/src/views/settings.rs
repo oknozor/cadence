@@ -100,9 +100,11 @@ pub fn SettingsView() -> Element {
                         }
                     }
 
-                    SettingsSection { title: "Tools",
-                        Link { to: Route::BridgeHome {}, class: "settings-item settings-item--link",
-                            span { class: "settings-item-label", "Playlist Bridge" }
+                    if cfg!(target_arch = "wasm32") {
+                        SettingsSection { title: "Tools",
+                            Link { to: Route::BridgeHome {}, class: "settings-item settings-item--link",
+                                span { class: "settings-item-label", "Playlist Bridge" }
+                            }
                         }
                     }
 
