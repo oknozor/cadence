@@ -1,4 +1,5 @@
 use crate::components::{BackButton, VerticalScroller};
+use crate::views::Route;
 use cadence_core::hooks::{use_lidarr_settings, use_saved_credentials, use_ticketmaster_settings};
 use dioxus::prelude::*;
 
@@ -96,6 +97,12 @@ pub fn SettingsView() -> Element {
                                 onclick: save_ticketmaster,
                                 "Save"
                             }
+                        }
+                    }
+
+                    SettingsSection { title: "Tools",
+                        Link { to: Route::BridgeHome {}, class: "settings-item settings-item--link",
+                            span { class: "settings-item-label", "Playlist Bridge" }
                         }
                     }
 

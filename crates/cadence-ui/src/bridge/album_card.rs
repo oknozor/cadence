@@ -6,6 +6,7 @@ use bridge_core::model::LidarrCheckState;
 use bridge_core::tracklist::{SongState, TrackList};
 use dioxus::prelude::*;
 
+use crate::bridge::Waiting;
 use crate::bridge::logic::{
     GroupState, SearchForm, can_collapse, candidate_text, card_state_text, check_for, check_label,
     coverage_of, edition_label, format_duration, group_label, group_state, is_folded,
@@ -278,6 +279,7 @@ fn Songs(group: String, release: String, page: Review, act: Callback<Action>) ->
         div { class: "bridge-songs",
             if current.loading {
                 p { class: "bridge-muted", role: "status", "Loading songs. Waiting for MusicBrainz." }
+                Waiting {}
             }
             if let Some(message) = current.error {
                 p { class: "bridge-error", role: "alert", "{message}" }

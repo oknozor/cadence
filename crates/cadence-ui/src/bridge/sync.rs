@@ -2,6 +2,7 @@ use bridge_core::model::{Import, SyncResult, TrackMatch};
 use bridge_core::sync_rules::{SyncApprovals, SyncPreview};
 use dioxus::prelude::*;
 
+use crate::bridge::BackToImports;
 use crate::bridge::api::{self, ApiError};
 use crate::bridge::logic::{
     SYNC_RESCAN_NOTICE, can_start_sync, conflict_preview, is_ticked, preview_counts_line,
@@ -129,7 +130,7 @@ fn SyncPage(id: String) -> Element {
 
     rsx! {
         section { class: "bridge-section",
-            Link { to: Route::BridgeHome {}, class: "bridge-muted", "Back to your imports" }
+            BackToImports {}
             h2 { "Sync to Navidrome" }
             if let Some(message) = (page.error)() {
                 p { class: "bridge-error", role: "alert", "{message}" }

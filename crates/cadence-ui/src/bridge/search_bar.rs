@@ -1,6 +1,7 @@
 use bridge_core::groups::{AlbumGroup, SearchMode};
 use dioxus::prelude::*;
 
+use crate::bridge::Waiting;
 use crate::bridge::logic::{SearchForm, can_search_form, edited_search, plain_search, search_form};
 use crate::bridge::review::{Action, Review, Work};
 
@@ -139,6 +140,7 @@ pub(crate) fn SearchBar(
             }
             if searching {
                 p { class: "bridge-muted", role: "status", "Searching. Waiting for MusicBrainz." }
+                Waiting {}
             }
         }
     }

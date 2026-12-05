@@ -19,6 +19,7 @@ use dioxus::prelude::*;
 use dioxus::router::Navigator;
 
 use crate::BRIDGE_CSS;
+use crate::components::{BackIcon, Progress, ProgressIndicator, VerticalScroller};
 use crate::views::Route;
 use logic::Working;
 
@@ -37,10 +38,41 @@ pub fn BridgeLayout() -> Element {
         document::Link { rel: "stylesheet", href: BRIDGE_CSS }
         div { class: "bridge",
             header { class: "bridge-header",
+                Link { to: Route::Home {}, class: "bridge-button bridge-back",
+                    span { aria_hidden: "true",
+                        BackIcon { size: 16 }
+                    }
+                    "Cadence player"
+                }
                 Link { to: Route::BridgeHome {}, class: "bridge-title", "Playlist Bridge" }
-                span { class: "bridge-muted", "{who}" }
+                span { class: "bridge-muted bridge-who", "{who}" }
             }
-            main { class: "bridge-main", Outlet::<Route> {} }
+            VerticalScroller {
+                main { class: "bridge-main", Outlet::<Route> {} }
+            }
+        }
+    }
+}
+
+#[component]
+pub(crate) fn BackToImports() -> Element {
+    rsx! {
+        Link { to: Route::BridgeHome {}, class: "bridge-muted bridge-back",
+            span { aria_hidden: "true",
+                BackIcon { size: 16 }
+            }
+            "Back to your imports"
+        }
+    }
+}
+
+#[component]
+pub(crate) fn Waiting() -> Element {
+    rsx! {
+        div { class: "progress-container", aria_hidden: "true",
+            Progress { class: "progress", value: None::<f64>,
+                ProgressIndicator { class: "progress-indicator" }
+            }
         }
     }
 }

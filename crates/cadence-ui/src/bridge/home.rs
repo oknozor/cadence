@@ -6,7 +6,8 @@ use crate::bridge::logic::{
     Working, can_import, can_remove, import_counts_text, import_status_text, login_text,
     next_route, remove_warning, source_label,
 };
-use crate::bridge::{ConnectSpotify, api, import_and_review};
+use crate::bridge::{ConnectSpotify, Waiting, api, import_and_review};
+use crate::components::ItemInfo;
 use crate::views::Route;
 
 #[component]
@@ -54,6 +55,7 @@ pub fn BridgeHome() -> Element {
                 p { class: "bridge-muted", role: "status",
                     "Reading and matching the playlist. This can take a few minutes. Stay on this page."
                 }
+                Waiting {}
             }
         }
         section { class: "bridge-section",
@@ -111,9 +113,9 @@ fn ImportRow(
 
     rsx! {
         article { class: "bridge-panel",
-            strong { "{summary.name}" }
-            p { class: "bridge-muted",
-                "{source_label(&summary.source)}: {import_counts_text(&summary)}"
+            ItemInfo {
+                primary: summary.name.clone(),
+                secondary: format!("{}: {}", source_label(&summary.source), import_counts_text(&summary)),
             }
             p { {import_status_text(&summary)} }
             if confirming() {

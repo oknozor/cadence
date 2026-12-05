@@ -4,8 +4,8 @@ use dioxus::prelude::*;
 use crate::bridge::logic::{
     Working, can_import, find_import, import_label, next_route, songs_text,
 };
-use crate::bridge::{ConnectSpotify, api, import_and_review};
-use crate::views::Route;
+use crate::bridge::{BackToImports, ConnectSpotify, Waiting, api, import_and_review};
+use crate::components::{ItemInfo, ItemRow, Thumbnail};
 
 const SPOTIFY: &str = "spotify";
 const UNAUTHORIZED: u16 = 401;
@@ -23,7 +23,7 @@ pub fn BridgePlaylists() -> Element {
 
     rsx! {
         section { class: "bridge-section",
-            Link { to: Route::BridgeHome {}, class: "bridge-muted", "Back to your imports" }
+            BackToImports {}
             h2 { "Choose a playlist" }
             if let Some(message) = error() {
                 p { class: "bridge-error", role: "alert", "{message}" }
@@ -32,6 +32,7 @@ pub fn BridgePlaylists() -> Element {
                 p { class: "bridge-muted", role: "status",
                     "Reading and matching the playlist. This can take a few minutes. Stay on this page."
                 }
+                Waiting {}
             }
             if let Some(Err(failure)) = imports() {
                 p { class: "bridge-error", role: "alert", "{failure.message}" }
@@ -93,43 +94,52 @@ fn PlaylistRow(
 
     rsx! {
         article { class: "bridge-panel bridge-playlist",
-            if let Some(image) = &playlist.image_url {
-                img { class: "bridge-cover", src: "{image}", alt: "" }
-            }
-            div { class: "bridge-playlist-text",
-                strong { "{playlist.name}" }
-                p { class: "bridge-muted", {songs_text(playlist.track_count as usize)} }
-            }
-            div { class: "bridge-actions",
-                if let Some(target) = target {
-                    button {
-                        class: "bridge-button",
-                        disabled: current != Working::Idle,
-                        aria_label: "Open {playlist.name}",
-                        onclick: move |_| {
-                            navigator.push(target.clone());
-                        },
-                        "Open"
+            ItemRow {
+                thumbnail: rsx! {
+                    if let Some(image) = &playlist.image_url {
+                        Thumbnail { size: 48, name: "", src: "{image}" }
                     }
-                }
-                button {
-                    class: "bridge-button",
-                    disabled: !can_import(true, &current),
-                    aria_label: "{label} {playlist.name}",
-                    onclick: move |_| {
-                        let request = request.clone();
-                        async move {
-                            if !import_and_review(request, working, error, navigator).await {
-                                on_failed.call(());
+                },
+                content: rsx! {
+                    ItemInfo {
+                        primary: playlist.name.clone(),
+                        secondary: songs_text(playlist.track_count as usize),
+                    }
+                },
+                action: rsx! {
+                    div { class: "bridge-actions",
+                        if let Some(target) = target {
+                            button {
+                                class: "bridge-button",
+                                disabled: current != Working::Idle,
+                                aria_label: "Open {playlist.name}",
+                                onclick: move |_| {
+                                    navigator.push(target.clone());
+                                },
+                                "Open"
                             }
                         }
-                    },
-                    if importing {
-                        "Importing..."
-                    } else {
-                        "{label}"
+                        button {
+                            class: "bridge-button",
+                            disabled: !can_import(true, &current),
+                            aria_label: "{label} {playlist.name}",
+                            onclick: move |_| {
+                                let request = request.clone();
+                                async move {
+                                    if !import_and_review(request, working, error, navigator).await {
+                                        on_failed.call(());
+                                    }
+                                }
+                            },
+                            if importing {
+                                "Importing..."
+                            } else {
+                                "{label}"
+                            }
+                        }
                     }
-                }
+                },
+                callback: move |_| {},
             }
         }
     }

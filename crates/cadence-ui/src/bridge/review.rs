@@ -18,6 +18,7 @@ use crate::bridge::logic::{
     rematch_text, run_in_sequence, search_all_label, search_targets, skip_unresolved_label,
     skipped_notice, track_title, unresolved_text,
 };
+use crate::bridge::{BackToImports, Waiting};
 use crate::views::Route;
 
 const CONFLICT: u16 = 409;
@@ -466,7 +467,7 @@ fn ReviewPage(id: String) -> Element {
 
     rsx! {
         section { class: "bridge-section",
-            Link { to: Route::BridgeHome {}, class: "bridge-muted", "Back to your imports" }
+            BackToImports {}
             h2 { "Review matches" }
             if let Some(message) = (page.error)() {
                 p { class: "bridge-error", role: "alert", "{message}" }
@@ -643,6 +644,9 @@ fn MissingAlbums(
             }
             if let Some(text) = (page.progress)() {
                 p { class: "bridge-muted", role: "status", "{text}" }
+            }
+            if searching {
+                Waiting {}
             }
             if !page.failures.read().is_empty() {
                 ul { class: "bridge-error",

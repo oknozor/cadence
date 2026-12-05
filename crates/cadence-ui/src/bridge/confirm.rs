@@ -11,6 +11,7 @@ use crate::bridge::logic::{
     groups_to_skip, nothing_to_request, plan_action_label, profile_may_help, search_count,
     skip_blocked_label, summary_counts_text,
 };
+use crate::bridge::{BackToImports, Waiting};
 use crate::views::Route;
 
 const STILL_WORKING: &str = "Requests for this playlist are still being sent to Lidarr. Confirm when they have finished, then click Refresh summary.";
@@ -161,7 +162,7 @@ fn ConfirmPage(id: String) -> Element {
 
     rsx! {
         section { class: "bridge-section",
-            Link { to: Route::BridgeHome {}, class: "bridge-muted", "Back to your imports" }
+            BackToImports {}
             h2 { "Confirm requests" }
             if let Some(name) = name {
                 h3 { "{name}" }
@@ -171,6 +172,7 @@ fn ConfirmPage(id: String) -> Element {
             }
             if busy {
                 p { class: "bridge-muted", role: "status", "Working. Asking Lidarr..." }
+                Waiting {}
             }
             if running {
                 p { class: "bridge-warning", {STILL_WORKING} }

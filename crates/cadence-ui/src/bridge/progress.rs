@@ -10,6 +10,7 @@ use crate::bridge::logic::{
     needs_polling, rematch_text, request_check, request_status_label, request_step_label,
     retry_warning,
 };
+use crate::bridge::{BackToImports, Waiting};
 use crate::views::Route;
 
 const SLEEP: &str = "const ms = await dioxus.recv();
@@ -194,7 +195,7 @@ fn ProgressPage(id: String) -> Element {
 
     rsx! {
         section { class: "bridge-section",
-            Link { to: Route::BridgeHome {}, class: "bridge-muted", "Back to your imports" }
+            BackToImports {}
             h2 { "Progress" }
             if let Some(message) = (page.error)() {
                 p { class: "bridge-error", role: "alert", "{message}" }
@@ -216,6 +217,7 @@ fn ProgressPage(id: String) -> Element {
                     }
                     if reply.running {
                         p { class: "bridge-muted", role: "status", "Requests are being sent to Lidarr..." }
+                        Waiting {}
                     }
                     if reply.requests.is_empty() {
                         p { class: "bridge-muted", "No album requests yet. Confirm the albums first." }
