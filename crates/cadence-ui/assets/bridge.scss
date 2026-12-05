@@ -57,9 +57,14 @@
     min-height: $topbar-height;
     padding-top: $gap-medium;
     padding-bottom: $gap-medium;
+    width: 100%;
+    max-width: 760px;
+    margin: 0 auto;
 
     .bridge-title {
         @include text-primary(22px);
+        margin: 0;
+        line-height: 1;
         text-decoration: none;
     }
 
@@ -297,4 +302,8 @@
     .bridge-highlighted {
         background-color: $primary-color-5;
     }
+}
+
+.bridge .bridge-header .bridge-back {
+    align-self: center;
 }
