@@ -188,7 +188,7 @@ fn SavedPlaylist(home: Home, act: Callback<Command>, bridge: BridgeOverview) -> 
     let idle = working == Working::Idle;
     let id = bridge.playlist_id.clone();
     let name = bridge.playlist_name.clone();
-    let open_id = id.clone();
+    let open = opening(&bridge);
     let remove_id = id.clone();
     let import_id = id.clone();
     let import_name = name.clone();
@@ -219,10 +219,7 @@ fn SavedPlaylist(home: Home, act: Callback<Command>, bridge: BridgeOverview) -> 
                         disabled: !idle,
                         aria_label: "Open {name}",
                         onclick: move |_| {
-                            navigator()
-                                .push(Route::BridgeReview {
-                                    id: open_id.clone(),
-                                });
+                            navigator().push(open.clone());
                         },
                         "Open"
                     }
@@ -251,6 +248,15 @@ fn SavedPlaylist(home: Home, act: Callback<Command>, bridge: BridgeOverview) -> 
                 }
             }
         }
+    }
+}
+
+fn opening(bridge: &BridgeOverview) -> Route {
+    let id = bridge.playlist_id.clone();
+    if bridge.request_count > 0 {
+        Route::BridgeProgress { id }
+    } else {
+        Route::BridgeReview { id }
     }
 }
 
