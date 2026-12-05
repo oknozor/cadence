@@ -11,3 +11,4 @@ crates/app/dist
 Notes.md
 .idea/
 .env
+deploy/e2e/.work/
