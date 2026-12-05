@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use cadence_core::model::bridge::{
     AlbumGroup, LidarrCheck, SearchMode, SearchRequest, SessionView, TrackMatch,
@@ -16,6 +16,23 @@ use super::logic::{
 use super::{BridgePage, Client, Failure, NOT_IMPORTED, Steps, connected, use_client};
 use crate::views::Route;
 
+const OPEN_TAB: &str = "const tab = window.open('', '_blank');
+if (tab) { tab.opener = null; }
+const url = await dioxus.recv();
+if (!tab) { return false; }
+if (url) { tab.location.replace(url); } else { tab.close(); }
+return true;";
+
+const OPEN_BROWSER: &str = "const url = await dioxus.recv();
+if (url) { window.location.assign(url); }
+return false;";
+
+const OPEN_PAGE: &str = if cfg!(target_arch = "wasm32") {
+    OPEN_TAB
+} else {
+    OPEN_BROWSER
+};
+
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Work {
     Idle,
@@ -26,6 +43,7 @@ pub(super) enum Work {
     CheckingNavidrome,
     CheckingLidarr,
     SkippingOpen,
+    OpeningLidarr,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -39,6 +57,7 @@ pub(super) enum Action {
     CheckNavidrome,
     CheckLidarr,
     SkipOpen,
+    OpenLidarr(String),
 }
 
 impl Action {
@@ -50,6 +69,7 @@ impl Action {
             Self::CheckNavidrome => Work::CheckingNavidrome,
             Self::CheckLidarr => Work::CheckingLidarr,
             Self::SkipOpen => Work::SkippingOpen,
+            Self::OpenLidarr(_) => Work::OpeningLidarr,
             Self::Decide(..) | Self::Choose(..) | Self::Skip(..) => Work::Saving,
         }
     }
@@ -69,6 +89,7 @@ pub(super) struct Review {
     failures: Signal<Vec<String>>,
     pub checks: Signal<Vec<LidarrCheck>>,
     pub expanded: Signal<HashSet<String>>,
+    pub links: Signal<HashMap<String, (String, String)>>,
 }
 
 impl Review {
@@ -216,6 +237,35 @@ impl Review {
         }
     }
 
+    async fn open_lidarr(mut self, group: String) -> Result<(), BridgeError> {
+        let (client, id) = self.target()?;
+        let release = self
+            .groups()
+            .into_iter()
+            .find(|found| found.spotify_album_id == group)
+            .and_then(|found| found.selected_candidate_id);
+        let Some(release) = release else {
+            return Ok(());
+        };
+        self.links.write().remove(&group);
+        let page = document::eval(OPEN_PAGE);
+        match client.lidarr_page(&id, &group).await {
+            Ok(found) => {
+                let sent = page.send(&found.url).is_ok();
+                if !sent || !matches!(page.join::<bool>().await, Ok(true)) {
+                    self.links.write().insert(group, (release, found.url));
+                }
+                Ok(())
+            }
+            Err(error) => {
+                if page.send("").is_err() {
+                    tracing::warn!("the empty Lidarr tab could not be closed");
+                }
+                Err(error)
+            }
+        }
+    }
+
     async fn perform(mut self, action: Action) -> Result<(), BridgeError> {
         match action {
             Action::Reload => self.reload().await,
@@ -248,6 +298,7 @@ impl Review {
             Action::CheckNavidrome => self.check_navidrome().await,
             Action::CheckLidarr => self.check_lidarr().await,
             Action::SkipOpen => self.skip_open().await,
+            Action::OpenLidarr(group) => self.open_lidarr(group).await,
         }
     }
 
@@ -287,6 +338,7 @@ pub fn BridgeReview(id: String) -> Element {
         failures: use_signal(Vec::new),
         checks: use_signal(Vec::new),
         expanded: use_signal(HashSet::new),
+        links: use_signal(HashMap::new),
     };
     let act = use_callback(move |action: Action| {
         let mut page = page;

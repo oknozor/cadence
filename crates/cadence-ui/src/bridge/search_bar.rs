@@ -1,17 +1,23 @@
 use cadence_core::model::bridge::{AlbumGroup, SearchMode};
 use dioxus::prelude::*;
 
-use super::logic::{SearchForm, can_search_form, edited_search, plain_search, search_form};
+use super::logic::{
+    SearchForm, can_search_form, can_search_reference, edited_search, lidarr_link, plain_search,
+    reference_search, search_form,
+};
 use super::review::{Action, Review, Work};
 
 #[component]
 pub(super) fn SearchBar(group: AlbumGroup, page: Review, act: Callback<Action>) -> Element {
     let mut song_choice = use_signal(String::new);
     let mut edit = use_signal(|| None::<SearchForm>);
+    let mut reference = use_signal(String::new);
     let busy = page.busy();
     let id = group.spotify_album_id.clone();
     let searching = *page.work.read() == Work::Searching(id.clone());
     let editing = edit.read().is_some();
+    let chosen = group.selected_candidate_id.is_some();
+    let link = lidarr_link(&group, page.links.read().get(&id)).map(str::to_string);
     let by_song = {
         let id = id.clone();
         move |_| {
@@ -20,6 +26,15 @@ pub(super) fn SearchBar(group: AlbumGroup, page: Review, act: Callback<Action>) 
         }
     };
     let by_album = Action::Search(id.clone(), plain_search(SearchMode::Album, ""));
+    let by_artist = Action::Search(id.clone(), plain_search(SearchMode::Artist, ""));
+    let open_lidarr = Action::OpenLidarr(id.clone());
+    let by_reference = {
+        let id = id.clone();
+        move |_| {
+            let request = reference_search(&reference.peek());
+            act.call(Action::Search(id.clone(), request));
+        }
+    };
     let clear = Action::Choose(id, None);
     let toggle_edit = {
         let group = group.clone();
@@ -64,11 +79,24 @@ pub(super) fn SearchBar(group: AlbumGroup, page: Review, act: Callback<Action>) 
                 button {
                     class: "bridge-button",
                     disabled: busy,
+                    onclick: move |_| act.call(by_artist.clone()),
+                    "Search by artist"
+                }
+                button {
+                    class: "bridge-button",
+                    disabled: busy || !chosen,
+                    title: if !chosen { "Choose a release first." },
+                    onclick: move |_| act.call(open_lidarr.clone()),
+                    "Open in Lidarr"
+                }
+                button {
+                    class: "bridge-button",
+                    disabled: busy,
                     aria_expanded: editing,
                     onclick: toggle_edit,
                     "Edit search"
                 }
-                if group.selected_candidate_id.is_some() {
+                if chosen {
                     button {
                         class: "bridge-button",
                         disabled: busy,
@@ -76,6 +104,26 @@ pub(super) fn SearchBar(group: AlbumGroup, page: Review, act: Callback<Action>) 
                         "Clear choice"
                     }
                 }
+            }
+            if let Some(url) = link {
+                a {
+                    class: "bridge-button",
+                    href: "{url}",
+                    target: "_blank",
+                    rel: "noopener noreferrer",
+                    "Open the Lidarr page"
+                }
+            }
+            SearchField {
+                label: "MusicBrainz release ID or link",
+                value: reference(),
+                on_input: move |value| reference.set(value),
+            }
+            button {
+                class: "bridge-button",
+                disabled: busy || !can_search_reference(&reference.read()),
+                onclick: by_reference,
+                "Search by MusicBrainz ID"
             }
             if let Some(form) = edit() {
                 EditSearch { group: group.clone(), form, busy, act, edit }

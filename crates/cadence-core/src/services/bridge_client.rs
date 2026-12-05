@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use crate::{
     model::bridge::{
         AlbumGroup, AlbumRequest, AppStatus, Approvals, BridgeOverview, ConfirmSummary,
-        ImportResult, LidarrCheck, LidarrOptionSelection, LidarrOptions, MatchDecision,
+        ImportResult, LidarrCheck, LidarrOptionSelection, LidarrOptions, LidarrPage, MatchDecision,
         SearchRequest, SessionView, SpotifyAuthUrl, SpotifyPlaylist, SyncApprovals, SyncPreview,
         SyncResult, TrackList,
     },
@@ -258,6 +258,16 @@ impl BridgeClient {
         let mut body = json!(search);
         body["groupId"] = json!(group_id);
         self.post_json(&["search-albums"], Some(playlist_id), &body)
+            .await
+    }
+
+    pub async fn lidarr_page(
+        &self,
+        playlist_id: &str,
+        group_id: &str,
+    ) -> Result<LidarrPage, BridgeError> {
+        let body = json!({"groupId": group_id});
+        self.post_json(&["lidarr-page"], Some(playlist_id), &body)
             .await
     }
 
