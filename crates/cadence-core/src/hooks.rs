@@ -8,7 +8,7 @@ use crate::{
         subsonic_client::{AlbumListType, SUBSONIC_CLIENT, Star, SubsonicClient},
         ticketmaster_client::Concert,
     },
-    state::{LidarrSettings, SubSonicLogin, TicketmasterSettings},
+    state::{BridgeSettings, LidarrSettings, SubSonicLogin, TicketmasterSettings},
 };
 
 #[cfg(target_os = "android")]
@@ -69,6 +69,21 @@ pub fn use_lidarr_settings() -> Signal<LidarrSettings> {
     );
 
     use_storage::<LocalStorage, _>("lidarr_settings".to_string(), || saved)
+}
+
+pub fn use_bridge_settings() -> Signal<BridgeSettings> {
+    #[cfg(feature = "mobile")]
+    use cadence_storage_android::LocalStorage;
+
+    #[cfg(not(feature = "mobile"))]
+    use dioxus_sdk::storage::LocalStorage;
+
+    let saved = get_from_storage::<LocalStorage, BridgeSettings>(
+        "bridge_settings".to_string(),
+        BridgeSettings::default,
+    );
+
+    use_storage::<LocalStorage, _>("bridge_settings".to_string(), || saved)
 }
 
 pub fn use_album(id: Signal<String>) -> Resource<Album> {
