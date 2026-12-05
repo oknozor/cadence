@@ -1,5 +1,6 @@
 mod album;
 mod artist;
+pub mod bridge;
 mod playlist;
 mod radio;
 mod search;

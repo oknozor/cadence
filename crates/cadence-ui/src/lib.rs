@@ -1,3 +1,4 @@
+mod bridge;
 pub mod components;
 pub mod login;
 pub mod navigation;
