@@ -3,7 +3,9 @@ ENV NO_DOWNLOADS=1 TELEMETRY=false
 RUN test -d "$(rustc --print sysroot)/lib/rustlib/wasm32-unknown-unknown" || rustup target add wasm32-unknown-unknown
 RUN cargo install dioxus-cli --version 0.7.2 --locked
 RUN cargo install wasm-bindgen-cli --version 0.2.106 --locked
-RUN cargo install wasm-opt --version 0.116.1 --locked
+RUN curl -fsSL "https://github.com/WebAssembly/binaryen/releases/download/version_123/binaryen-version_123-$(uname -m)-linux.tar.gz" | tar -xz -C /opt \
+    && ln -s /opt/binaryen-version_123/bin/wasm-opt /usr/local/bin/wasm-opt \
+    && wasm-opt --version
 WORKDIR /src
 COPY . .
 RUN for profile in debug release; do for density in hdpi mdpi xhdpi xxhdpi xxxhdpi anydpi-v26; do mkdir -p "target/dx/app/$profile/android/app/app/src/main/res/mipmap-$density"; done; done

@@ -5,6 +5,12 @@ fn main() {
     println!("cargo::rerun-if-changed=.");
     watch_dir("./android/".into());
 
+    if std::env::var("CARGO_CFG_TARGET_ARCH").is_ok_and(|arch| arch == "wasm32")
+        && std::env::var("PROFILE").is_ok_and(|profile| profile == "release")
+    {
+        println!("cargo::rustc-link-arg-bins=--strip-debug");
+    }
+
     #[cfg(debug_assertions)]
     let dest = PathBuf::from(
         "../../target/dx/app/debug/android/app/app/src/main/kotlin/dev/dioxus/main".to_string(),
