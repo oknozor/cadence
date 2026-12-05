@@ -7,6 +7,8 @@ use cadence_core::{
     services::bridge_client::BridgeError,
 };
 
+use super::flow::refused;
+
 const VARIOUS_ARTISTS: &str = "Various Artists";
 const MAX_FAILURES_IN_A_ROW: usize = 2;
 
@@ -45,8 +47,7 @@ pub fn points_to_settings(error: &BridgeError) -> bool {
 }
 
 pub fn stops_search(error: &BridgeError, failures_in_a_row: usize) -> bool {
-    matches!(error.status, Some(400 | 401 | 403 | 409))
-        || failures_in_a_row >= MAX_FAILURES_IN_A_ROW
+    refused(error) || failures_in_a_row >= MAX_FAILURES_IN_A_ROW
 }
 
 pub fn remove_warning(name: &str) -> String {

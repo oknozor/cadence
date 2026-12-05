@@ -37,6 +37,13 @@ pub struct BridgeError {
 }
 
 impl BridgeError {
+    pub fn conflict<T: DeserializeOwned>(&self, field: &str) -> Option<T> {
+        if self.status != Some(409) {
+            return None;
+        }
+        T::deserialize(self.body.as_ref()?.get(field)?).ok()
+    }
+
     fn local(message: &str) -> Self {
         Self {
             status: None,
@@ -480,6 +487,16 @@ mod tests {
         assert!(error.body.unwrap().get("summary").is_some());
         let spotify = decode::<Value>(403, r#"{"error":"Spotify refused"}"#).unwrap_err();
         assert_eq!(spotify.message, "Spotify refused");
+    }
+
+    #[test]
+    fn reads_what_a_conflict_brings_back() {
+        let body = r#"{"error":"Changed","summary":{"added":2}}"#;
+        let conflict = decode::<Value>(409, body).unwrap_err();
+        assert_eq!(conflict.conflict::<Rematched>("summary").unwrap().added, 2);
+        assert!(conflict.conflict::<Rematched>("preview").is_none());
+        let other = decode::<Value>(500, body).unwrap_err();
+        assert!(other.conflict::<Rematched>("summary").is_none());
     }
 
     #[test]

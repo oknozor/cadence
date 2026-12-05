@@ -7,12 +7,13 @@ use cadence_core::services::bridge_client::{BridgeClient, BridgeError};
 use dioxus::prelude::*;
 
 use super::album_card::AlbumCard;
+use super::flow::{offers_sync, open_groups};
 use super::logic::{
     checked_text, confidence_label, decision_label, format_duration, group_label, is_matched,
     plain_search, rematch_text, replace_group, search_all_label, search_targets, skipped_notice,
     song_detail, song_title, stops_search, track_title,
 };
-use super::{BridgePage, Client, Failure, connected, use_client};
+use super::{BridgePage, Client, Failure, NOT_IMPORTED, Steps, connected, use_client};
 use crate::views::Route;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -24,6 +25,7 @@ pub(super) enum Work {
     SearchingAll,
     CheckingNavidrome,
     CheckingLidarr,
+    SkippingOpen,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -36,6 +38,7 @@ pub(super) enum Action {
     Skip(String, bool),
     CheckNavidrome,
     CheckLidarr,
+    SkipOpen,
 }
 
 impl Action {
@@ -46,6 +49,7 @@ impl Action {
             Self::SearchAll => Work::SearchingAll,
             Self::CheckNavidrome => Work::CheckingNavidrome,
             Self::CheckLidarr => Work::CheckingLidarr,
+            Self::SkipOpen => Work::SkippingOpen,
             Self::Decide(..) | Self::Choose(..) | Self::Skip(..) => Work::Saving,
         }
     }
@@ -152,6 +156,31 @@ impl Review {
         refusal
     }
 
+    async fn skip_open(mut self) -> Result<(), BridgeError> {
+        let (client, id) = self.target()?;
+        let navigator = navigator();
+        let targets = open_groups(&self.groups());
+        let total = targets.len();
+        for (index, group) in targets.iter().enumerate() {
+            self.progress
+                .set(Some(format!("Skipping {} of {total}", index + 1)));
+            match client.skip_album(&id, group, true).await {
+                Ok(skipped) => self.replace(skipped),
+                Err(error) => {
+                    self.progress.set(None);
+                    return Err(error);
+                }
+            }
+        }
+        self.progress.set(None);
+        if offers_sync(&self.groups()) {
+            navigator.push(Route::BridgeSync { id });
+        } else {
+            navigator.push(Route::BridgeConfirm { id });
+        }
+        Ok(())
+    }
+
     async fn check_navidrome(mut self) -> Result<(), BridgeError> {
         let (client, id) = self.target()?;
         self.check_text
@@ -218,6 +247,7 @@ impl Review {
             }
             Action::CheckNavidrome => self.check_navidrome().await,
             Action::CheckLidarr => self.check_lidarr().await,
+            Action::SkipOpen => self.skip_open().await,
         }
     }
 
@@ -243,6 +273,7 @@ impl Review {
 
 #[component]
 pub fn BridgeReview(id: String) -> Element {
+    let route_id = id.clone();
     let page = Review {
         client: use_client(),
         id: use_signal(|| id),
@@ -273,7 +304,7 @@ pub fn BridgeReview(id: String) -> Element {
 
     rsx! {
         BridgePage { title: "Review matches",
-            Link { to: Route::BridgeHome {}, class: "bridge-muted", "Back to your playlists" }
+            Steps { id: route_id.clone() }
             if let Some(error) = (page.error)() {
                 Failure { error,
                     button {
@@ -289,7 +320,7 @@ pub fn BridgeReview(id: String) -> Element {
                     if *page.work.read() == Work::Loading {
                         p { class: "bridge-muted", role: "status", "Loading the playlist..." }
                     } else if (page.loaded)() {
-                        p { class: "bridge-muted", "This playlist is not imported. Import it from your playlists." }
+                        p { class: "bridge-muted", {NOT_IMPORTED} }
                     }
                 },
                 Some(session) => rsx! {
@@ -299,7 +330,8 @@ pub fn BridgeReview(id: String) -> Element {
                     }
                     MatchedSongs { matches: session.matches.clone() }
                     DoubtfulSongs { matches: session.matches, busy, act }
-                    MissingAlbums { groups: session.album_groups, page, act }
+                    MissingAlbums { groups: session.album_groups.clone(), page, act }
+                    Footer { id: route_id.clone(), groups: session.album_groups, busy, act }
                 },
             }
         }
@@ -446,6 +478,50 @@ fn MissingAlbums(groups: Vec<AlbumGroup>, page: Review, act: Callback<Action>) -
             }
             for group in groups {
                 AlbumCard { key: "{group.spotify_album_id}", group, page, act }
+            }
+        }
+    }
+}
+
+#[component]
+fn Footer(id: String, groups: Vec<AlbumGroup>, busy: bool, act: Callback<Action>) -> Element {
+    let mut warned = use_signal(|| false);
+    let open = open_groups(&groups).len();
+    let sync = offers_sync(&groups);
+    let confirm = Route::BridgeConfirm { id: id.clone() };
+
+    rsx! {
+        section { class: "bridge-panel",
+            if sync {
+                p { class: "bridge-success", "Nothing needs an album choice. You can go straight to Sync." }
+            }
+            div { class: "bridge-actions",
+                button {
+                    class: "bridge-button",
+                    disabled: busy,
+                    onclick: move |_| {
+                        if open == 0 {
+                            navigator().push(confirm.clone());
+                        } else {
+                            warned.set(true);
+                        }
+                    },
+                    "Continue to Confirm"
+                }
+                if sync {
+                    Link { to: Route::BridgeSync { id }, class: "bridge-button", "Go to Sync" }
+                }
+            }
+            if warned() && open > 0 {
+                p { class: "bridge-warning", role: "alert",
+                    "Choose a release or skip each open album. Open albums: {open}."
+                }
+                button {
+                    class: "bridge-button",
+                    disabled: busy,
+                    onclick: move |_| act.call(Action::SkipOpen),
+                    "Skip unresolved albums"
+                }
             }
         }
     }
