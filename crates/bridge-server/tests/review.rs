@@ -34,6 +34,7 @@ use tokio::sync::Notify;
 const ID: &str = "spotify-pl-1";
 const STALE: &str = "This playlist changed in another tab. Reload it.";
 const BUSY: &str = "Albums are being requested. Try again when that has finished.";
+const SYNC_BUSY: &str = "A playlist is being synced. Try again when that has finished.";
 const RG: &str = "11111111-1111-1111-1111-111111111111";
 const RELEASE: &str = "22222222-2222-2222-2222-222222222222";
 
@@ -630,6 +631,46 @@ async fn changes_are_refused_while_albums_are_requested() {
     setup.checks().await;
     assert_eq!(setup.saved(), before);
     drop(guard);
+}
+
+#[tokio::test]
+async fn changes_queued_before_a_sync_started_are_refused() {
+    let setup = searched().await;
+    let before = setup.saved();
+    let revision = before.revision;
+    for (method, path, body) in [
+        (
+            Method::POST,
+            "/groups/alb-1/select",
+            Some(json!({ "musicbrainzId": "Y", "expectedRevision": revision })),
+        ),
+        (
+            Method::POST,
+            "/groups/alb-1/skip",
+            Some(json!({ "skipped": true, "expectedRevision": revision })),
+        ),
+        (Method::GET, "/groups/alb-1/releases/X/tracks", None),
+    ] {
+        let held = setup.state.store.user_lock("uid-alice").await;
+        let waiting = tokio::spawn(send(setup.client.clone(), method, setup.url(path), body));
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let sync = setup
+            .state
+            .activity
+            .start("uid-alice", ID, Run::Sync)
+            .unwrap();
+        drop(held);
+
+        let response = waiting.await.unwrap();
+
+        assert_eq!(
+            error(response).await,
+            (409, SYNC_BUSY.to_string()),
+            "{path}"
+        );
+        assert_eq!(setup.saved(), before, "{path}");
+        drop(sync);
+    }
 }
 
 #[tokio::test]

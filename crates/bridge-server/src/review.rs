@@ -74,7 +74,9 @@ async fn open_idle(
     expected: u64,
 ) -> Result<(OwnedMutexGuard<()>, Import), ApiError> {
     state.activity.refuse_while_running(&user.uid, import_id)?;
-    open(state, user, import_id, expected).await
+    let opened = open(state, user, import_id, expected).await?;
+    state.activity.refuse_while_running(&user.uid, import_id)?;
+    Ok(opened)
 }
 
 fn save(state: &AppState, user: &User, mut import: Import) -> Result<Import, ApiError> {
@@ -316,6 +318,7 @@ pub async fn track_list(
 ) -> Result<TrackListReply, ApiError> {
     state.activity.refuse_while_running(&user.uid, import_id)?;
     let _user = state.store.user_lock(&user.uid).await;
+    state.activity.refuse_while_running(&user.uid, import_id)?;
     let mut import = load(state, user, import_id)?;
     let index = group_index(&import, group_id)?;
     if !listed(&import.groups[index], mbid) {
